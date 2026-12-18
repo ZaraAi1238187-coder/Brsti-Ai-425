@@ -72,6 +72,30 @@ class ZaraPhoneControlAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
+    private fun findEditableNode(root: android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo? {
+        root ?: return null
+        if (root.isEditable && root.isVisibleToUser) return root
+        for (i in 0 until root.childCount) {
+            val child = root.getChild(i) ?: continue
+            val found = findEditableNode(child)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun clickNodeOrParent(node: android.view.accessibility.AccessibilityNodeInfo?): Boolean {
+        var cur = node
+        var depth = 0
+        while (cur != null && depth < 6) {
+            if (cur.isClickable && cur.isEnabled) {
+                return cur.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+            }
+            cur = cur.parent
+            depth++
+        }
+        return false
+    }
+
     companion object {
         @Volatile
         private var instanceRef: WeakReference<ZaraPhoneControlAccessibilityService>? = null
@@ -115,6 +139,76 @@ class ZaraPhoneControlAccessibilityService : AccessibilityService() {
                 endYFraction = 0.78f,
                 durationMs = 340L
             )
+        }
+
+        fun swipeLeft(): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            return svc.performSwipeGesture(
+                startXFraction = 0.82f,
+                startYFraction = 0.50f,
+                endXFraction = 0.18f,
+                endYFraction = 0.50f,
+                durationMs = 300L
+            )
+        }
+
+        fun swipeRight(): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            return svc.performSwipeGesture(
+                startXFraction = 0.18f,
+                startYFraction = 0.50f,
+                endXFraction = 0.82f,
+                endYFraction = 0.50f,
+                durationMs = 300L
+            )
+        }
+
+        fun clickElementByText(targetText: String): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            val query = targetText.trim()
+            if (query.isBlank()) return false
+            return try {
+                val root = svc.rootInActiveWindow ?: return false
+                val matches = root.findAccessibilityNodeInfosByText(query).orEmpty()
+                for (node in matches) {
+                    if (node.isVisibleToUser && svc.clickNodeOrParent(node)) {
+                        return true
+                    }
+                }
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun typeTextIntoFocusedField(textToType: String): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            val clean = textToType.trim()
+            if (clean.isBlank()) return false
+            return try {
+                val root = svc.rootInActiveWindow ?: return false
+                val focused = root.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
+                val target = if (focused != null && focused.isEditable) focused else svc.findEditableNode(root)
+                target ?: return false
+                target.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS)
+                val args = android.os.Bundle().apply {
+                    putCharSequence(
+                        android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        clean
+                    )
+                }
+                target.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun clickSendButtonIfVisible(): Boolean {
+            val sendLabels = listOf("Send", "পাঠান", "भेजें", "Done", "Submit", "Go", "Search")
+            for (lbl in sendLabels) {
+                if (clickElementByText(lbl)) return true
+            }
+            return false
         }
 
         /** Locks the phone screen immediately using official Android API 28+ global action! */

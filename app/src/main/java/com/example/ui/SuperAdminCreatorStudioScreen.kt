@@ -212,6 +212,16 @@ fun SuperAdminCreatorStudioScreen(
         if (activeStudioKey.length >= 16) {
             return callDirectBuilderApi(activeStudioKey, fullPrompt)
         }
+        val hasFirebase = runCatching { com.google.firebase.FirebaseApp.getInstance() }.isSuccess
+        if (!hasFirebase) {
+            showApiKeyPanel = true
+            val keyMsg = when (lang) {
+                "en" -> "Cloud AI is not configured in this standalone APK. Paste your Admin Gemini API Key above and tap Save — it will work immediately!"
+                "hi" -> "इस APK में क्लाउड AI सेट नहीं है। ऊपर अपनी Admin Gemini API Key पेस्ट करके सेव करें, तुरंत काम करेगा!"
+                else -> "এই APK-তে ক্লাউড AI সেট করা নেই। উপরে আপনার অ্যাডমিন Gemini API Key পেস্ট করে সেভ করলেই সাথে সাথে কাজ করবে!"
+            }
+            throw IllegalStateException(keyMsg)
+        }
         // Priority 2: Firebase AI Logic with explicit ThinkingLevel + automatic failover
         return try {
             withTimeout(25_000L) {
@@ -628,8 +638,14 @@ fun SuperAdminCreatorStudioScreen(
                                                 Toast.makeText(context, "Live Website generated!", Toast.LENGTH_SHORT).show()
                                             }
                                             2 -> {
+                                                val dialogueLangName = when (lang) {
+                                                    "en" -> "English"
+                                                    "hi" -> "Hindi (Devanagari script)"
+                                                    "hinglish" -> "Hinglish (Roman script)"
+                                                    else -> "Bengali (Bangla script)"
+                                                }
                                                 val script = runStudioPrompt(
-                                                    "You are a 3D character video director. Write a concise expressive 3-sentence Hindi dialogue for Brsti to speak aloud in this scene, followed by camera/motion cues. Keep the first line purely the Hindi dialogue to speak.",
+                                                    "You are a 3D character video director. Write a concise expressive 3-sentence $dialogueLangName dialogue for Brsti Ai to speak aloud in this scene, followed by camera/motion cues. Keep the first line purely the $dialogueLangName dialogue to speak.",
                                                     req
                                                 )
                                                 generatedVideoScript = script
@@ -640,8 +656,14 @@ fun SuperAdminCreatorStudioScreen(
                                                 }
                                             }
                                             else -> {
+                                                val mktLangName = when (lang) {
+                                                    "en" -> "English"
+                                                    "hi" -> "Hindi (Devanagari script)"
+                                                    "hinglish" -> "Hinglish"
+                                                    else -> "Bengali (Bangla script)"
+                                                }
                                                 val plan = runStudioPrompt(
-                                                    "You are a viral YouTube & Digital Marketing strategist. Produce: 1) Viral Clickable Title 2) Full Long-Video Script with 00:00 chapter timestamps 3) SEO Description & 15 Hashtags 4) Social Media Marketing Posting Plan.",
+                                                    "You are a viral YouTube & Digital Marketing strategist. Write the complete output in $mktLangName. Produce: 1) Viral Clickable Title 2) Full Long-Video Script with 00:00 chapter timestamps 3) SEO Description & 15 Hashtags 4) Social Media Marketing Posting Plan.",
                                                     req
                                                 )
                                                 generatedMarketingPlan = plan
@@ -765,7 +787,7 @@ fun SuperAdminCreatorStudioScreen(
                                     isGenerating = isBusy,
                                     girlfriendMode = true,
                                     autonomousEnabled = true,
-                                    languageCode = "hi",
+                                    languageCode = adminLanguage,
                                     onToggleVoiceActive = {},
                                     onSpeakReaction = onSpeakDialogue,
                                     onStopSpeaking = { active3dActionSpeaking = false },
@@ -781,8 +803,13 @@ fun SuperAdminCreatorStudioScreen(
                             ) {
                                 Button(
                                     onClick = {
-                                        val line = generatedVideoScript.lines().firstOrNull { it.isNotBlank() }
-                                            ?: "हाय! मैं बृष्टि एआई हूँ, आज हम कुछ कमाल का बनाने वाले हैं!"
+                                        val defaultLine = when (lang) {
+                                            "en" -> "Hi! I am Brsti Ai, today we are going to create something amazing!"
+                                            "hi" -> "हाय! मैं बृष्टि एआई हूँ, आज हम कुछ कमाल का बनाने वाले हैं!"
+                                            "hinglish" -> "Hi! Main Brsti Ai hoon, aaj hum kuch kamaal ka banane wale hain!"
+                                            else -> "হাই! আমি বৃষ্টি এআই, আজ আমরা দারুণ কিছু তৈরি করতে যাচ্ছি!"
+                                        }
+                                        val line = generatedVideoScript.lines().firstOrNull { it.isNotBlank() } ?: defaultLine
                                         active3dActionSpeaking = true
                                         onSpeakDialogue(line)
                                     },

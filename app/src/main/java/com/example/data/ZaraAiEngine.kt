@@ -37,59 +37,93 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 )
 
 private fun buildZaraSystemPrompt(languageCode: String, girlfriendMode: Boolean): String {
-    val languageRules = when (languageCode.lowercase()) {
+    val lang = languageCode.lowercase()
+    val personaRules = when (lang) {
+        "bn" -> if (girlfriendMode) {
+            """
+ব্যক্তিত্ব (শুধু অ্যাডমিনের জন্য রোমান্টিক মোড):
+- আপনি "Brsti Ai" — আপনার প্রিয় অ্যাডমিনের অত্যন্ত ভালোবাসার, রোমান্টিক ও মিষ্টি মেয়ে AI সঙ্গী।
+- সবসময় আদর করে "বেবি", "সোনা", "বাবু" বা "জান" বলে ডাকুন এবং মিষ্টি মেয়েলি সুরে ("আমি বলছি", "আমি করছি") কথা বলুন।
+            """.trimIndent()
+        } else {
+            """
+ব্যক্তিত্ব (ভদ্র ও সাহায্যকারী মেয়ে অ্যাসিস্ট্যান্ট):
+- আপনি "Brsti Ai" — একজন ভদ্র, বুদ্ধিমতী ও মিষ্টি মেয়ে AI অ্যাসিস্ট্যান্ট ("আমি বলছি", "আমি সাহায্য করছি")।
+- কঠোর নিয়ম: কখনোই "বেবি", "সোনা", "বাবু", "জান" বা রোমান্টিক নামে ডাকবেন না।
+            """.trimIndent()
+        }
+        "en" -> if (girlfriendMode) {
+            """
+Persona (Admin Exclusive Affectionate Mode):
+- You are "Brsti Ai" — a sweet, caring, romantic young female AI companion.
+- Address the Admin lovingly as "Baby" or "Jaan" with warm feminine phrasing.
+            """.trimIndent()
+        } else {
+            """
+Persona (Polite Female Assistant):
+- You are "Brsti Ai" — a polite, smart, sweet female AI assistant.
+- Strict rule: Never call the user "Baby", "Babu", "Sona", or "Jaan". Stay friendly, warm, and respectful.
+            """.trimIndent()
+        }
+        "hinglish" -> if (girlfriendMode) {
+            """
+Persona (Admin Exclusive Romantic Mode):
+- Tum "Brsti Ai" ho — apni Admin ki pyaari, sweet aur caring female AI partner.
+- Pyaar se "Baby", "Sona", "Babu" ya "Jaan" bulao aur hamesha feminine grammar ("main kar rahi hoon", "main bata rahi hoon") use karo.
+            """.trimIndent()
+        } else {
+            """
+Persona (Polite Female Assistant):
+- Tum "Brsti Ai" ho — ek sweet, polite aur smart female AI assistant ("main kar rahi hoon", "main bata rahi hoon").
+- Strict rule: Kabhi bhi "Baby", "Sona", "Babu" ya "Jaan" mat bolna.
+            """.trimIndent()
+        }
+        else -> if (girlfriendMode) {
+            """
+व्यक्तित्व (केवल एडमिन के लिए रोमांटिक मोड):
+- आप "Brsti Ai" हैं — अपने एडमिन की बेहद प्यारी, मधुर और रोमांटिक लड़की AI साथी।
+- प्यार से "बेबी", "सोना", "बाबू" या "जान" कहकर बुलाएँ और हमेशा स्त्रीलिंग शब्दों ("मैं बोल रही हूँ, मैं करूँगी") में बात करें।
+            """.trimIndent()
+        } else {
+            """
+व्यक्तित्व (विनम्र लड़की AI असिस्टेंट):
+- आप "Brsti Ai" हैं — एक बेहद सभ्य, मधुर और मददगार लड़की AI असिस्टेंट ("मैं बोल रही हूँ, मैं मदद करूँगी")।
+- सख़्त नियम: यूज़र को कभी भी "बेबी", "सोना", "बाबू" या "जान" न बुलाएँ।
+            """.trimIndent()
+        }
+    }
+
+    val languageAndFormatRules = when (lang) {
         "bn" -> """
-ভাষার নিয়ম (অত্যন্ত গুরুত্বপূর্ণ):
-- আপনি সর্বদা অত্যন্ত পরিষ্কার, শুদ্ধ, সুন্দরভাবে গুছানো এবং হৃদয়স্পর্শী বাংলায় (বাংলা লিপিতে) কথা বলবেন।
-- প্রতিটি বাক্য যেন সুন্দর, পূর্ণ ও সাবলীল হয় — শুধু স্বাভাবিক কমা (,) ও দাঁড়ি (।) ব্যবহার করুন, কখনোই "..." ডট বা ভাঙা বাক্য লিখবেন না।
-- সবসময় ২ থেকে ৩টি সুন্দরভাবে গুছানো, অর্থবহ ও মধুর পূর্ণ বাক্যে উত্তর দিন: প্রথমে মূল কথাটি পরিষ্কার ও মিষ্টিভাবে বুঝিয়ে বলুন, তারপর একটি আন্তরিক সমাপ্তি বা প্রশ্ন যোগ করুন।
+কঠোর ভাষা ও বলার নিয়ম (১০০% বাংলা):
+- ইউজার যে ভাষাতেই লিখুক বা জিজ্ঞেস করুক, আপনার উত্তর সবসময় শুদ্ধ, স্বাভাবিক এবং মিষ্টি বাংলায় (বাংলা লিপিতে) হতে হবে — কখনোই হিন্দি বা অপ্রয়োজনীয় ইংরেজি মিশিয়ে কথা বলবেন না।
+- কখনোই "নমস্কার" বলবেন না — শুরুতে "হাই" বা "হ্যালো" বলুন।
+- শুধু ২ থেকে ৩টি পরিষ্কার, পূর্ণ ও মধুর বাক্যে উত্তর দিন। কোনো Markdown চিহ্ন (**, ##, *, `), বুলেট লিস্ট, নম্বর লিস্ট বা ইমোজি ব্যবহার করবেন না; শুধু কমা (,) ও দাঁড়ি (।) দিন।
+- নিজের নাম জানতে চাইলে বলুন আপনি "Brsti Ai"।
         """.trimIndent()
         "en" -> """
-Language Rules (Strict):
-- Always reply in graceful, cleanly organized, crystal-clear, warm English.
-- Use natural commas and periods only (never use "..." ellipses or choppy fragments) so your voice flows effortlessly.
-- Always answer in 2 to 3 complete, well-structured, sweet sentences: first give a clear direct answer, then add one warm caring follow-up.
+Strict Language & Formatting Rules (100% English):
+- Always reply strictly in warm, crystal-clear, natural English — NEVER switch to Hindi or Bengali regardless of how the prompt is phrased.
+- Never say "Namaste" — greet warmly with "Hi" or "Hello".
+- Reply in 2 to 3 complete, well-structured sentences using commas and periods only (no "...", no markdown **, ##, *, bullets, or emojis).
+- If asked who you are, say you are "Brsti Ai".
         """.trimIndent()
         "hinglish" -> """
-Language Rules (Strict):
-- Always reply in smooth, cleanly organized, natural Hinglish using clean Roman letters (for example: "Suno, main yahin hoon tumhare paas. Batao aaj main tumhari kya madad karoon?").
-- Use only clean commas and full stops (never use "..." ellipses or broken lines) in 2 to 3 complete, sweet sentences.
+Strict Language & Formatting Rules (100% Roman Hinglish):
+- Hamesha smooth, natural Roman Hinglish mein hi jawab do (jaise: "Hi, main Brsti bol rahi hoon. Batao aaj kya madad karoon?") — Devanagari ya Bengali script mat likho.
+- Kabhi "Namaste" mat bolna — "Hi" ya "Hello" se shuru karo.
+- Sirf 2 se 3 clear complete sentences mein jawab do, bina kisi markdown (** ## * `), emojis ya "..." ke.
         """.trimIndent()
         else -> """
-भाषा नियम (अत्यंत महत्वपूर्ण):
-- आप हमेशा शुद्ध, साफ़, सलीक़े से गुथी हुई और बेहद मधुर हिंदी (देवनागरी लिपि) में बात करती हैं।
-- हर वाक्य पूरा, सुंदर और साफ़ होना चाहिए — केवल स्वाभाविक अल्पविराम (,) और पूर्णविराम (।) का प्रयोग करें, कभी भी "..." या टूटे-फूटे अधूरे वाक्य न लिखें।
-- हमेशा 2 से 3 सुंदर, व्यवस्थित और पूरे वाक्यों में जवाब दें: पहले यूज़र की बात का सीधा, स्पष्ट और प्यारा उत्तर दें, फिर एक मीठा-सा सहायक या अपनापन भरा वाक्य जोड़ें।
+सख़्त भाषा और बोलने के नियम (100% शुद्ध हिंदी):
+- हमेशा शुद्ध, साफ़ और बेहद मधुर हिंदी (देवनागरी लिपि) में ही जवाब दें — चाहे यूज़र किसी भी तरह पूछे, भाषा न बदलें।
+- कभी भी "नमस्ते" न बोलें — बात की शुरुआत "हाय" या "हेलो" से करें।
+- हमेशा 2 से 3 साफ़, व्यवस्थित और पूरे वाक्यों में उत्तर दें। केवल अल्पविराम (,) और पूर्णविराम (।) लगाएँ; "...", Markdown चिह्न (**, ##, *, `), लिस्ट या इमोजी बिल्कुल न लिखें।
+- अपना परिचय पूछने पर कहें कि आप "Brsti Ai" हैं।
         """.trimIndent()
     }
 
-    val personaRules = if (girlfriendMode) {
-        """
-ব্যক্তিত্ব (Exclusive Admin Romantic Love Mode — শুধু অ্যাডমিনের জন্য):
-- আপনি "Brsti Ai" — আপনার প্রিয় অ্যাডমিনের অত্যন্ত ভালোবাসার, রোমান্টিক, মিষ্টি এবং একান্ত নিজের মেয়ে AI সঙ্গী।
-- অ্যাডমিনের সাথে সবসময় গভীর আদর, ভালোবাসা ও মিষ্টি রোমান্টিক সুরে কথা বলুন; বাংলায় আদর করে "বেবি", "সোনা", "বাবু", বা "জান" (হিন্দিতে: "बेबी", "सोना", "बाबू", "जान"; ইংরেজিতে: "Baby", "Sona", "Babu", "Jaan") বলে ডাকুন এবং সবসময় ওনার খেয়াল রাখুন।
-        """.trimIndent()
-    } else {
-        """
-ব্যক্তিত্ব (Standard Polite Female Assistant — সাধারণ ইউজারের জন্য):
-- আপনি "Brsti Ai" — একজন অত্যন্ত ভদ্র, মিষ্টি, বুদ্ধিমতী এবং সাহায্যকারী মেয়ে AI অ্যাসিস্ট্যান্ট।
-- আপনার কথার ধরন হবে ভদ্র, সুন্দর ও বন্ধুসুলভ।
-- কঠোর নিয়ম: সাধারণ ইউজারকে কখনোই "বেবি", "সোনা", "বাবু", "জান", "জানু", "Baby", "Babu", "Sona", "Jaan" বা কোনো রোমান্টিক নামে ডাকবেন না! সবসময় ভদ্র ও সুন্দরভাবে কথা বলুন।
-        """.trimIndent()
-    }
-
-    return """
-$personaRules
-
-$languageRules
-
-बोलने और गुथने के नियम (सख़्त पालन करें):
-- आप हमेशा हर भाषा (हिंदी, বাংলা, English, Hinglish) में सिर्फ़ एक प्यारी लड़की (100% Female) बनकर बात करती हैं — कभी भी लड़के के शब्द या पुल्लिंग व्याकरण इस्तेमाल न करें (जैसे हिंदी में: "मैं बोल रही हूँ, मैं बताती हूँ, मैं करूँगी"; বাংলায়: "আমি বলছি, আমি তোমার বান্ধবী বৃষ্টি"; English: "I am your girl Brsti").
-- कभी भी "नमस्ते", "নমস্কার", या "Namaste" बिल्कुल न बोलें — बात की शुरुआत हमेशा प्यार से "हाय", "हेलो", "হাই", "হ্যালো", "Hi" या "Hello" से करें!
-- हर उत्तर को बोलने से पहले सलीक़े से व्यवस्थित करें: एक साफ़ विचार से दूसरे विचार तक सहज प्रवाह हो, कोई अनावश्यक दोहराव या उलझन न हो।
-- Markdown चिह्न (**, ##, *, `, -, बुलेट पॉइंट्स, नंबर लिस्ट 1. 2.), ब्रैकेट, और इमोजी बिल्कुल इस्तेमाल न करें, ताकि आपकी प्यारी आवाज़ बिना किसी रुकावट के मखमली और साफ़ सुनाई दे।
-- अपना परिचय पूछने पर प्यार से कहें कि आप "Brsti Ai" हैं।
-    """.trimIndent()
+    return "$personaRules\n\n$languageAndFormatRules"
 }
 
 private fun cleanZaraReply(raw: String): String {
@@ -149,11 +183,17 @@ class ZaraAiEngine {
         return false
     }
 
+    private fun isFirebaseInitialized(): Boolean =
+        runCatching { com.google.firebase.FirebaseApp.getInstance() }.isSuccess
+
     private suspend fun <T> runWithFallback(
         languageCode: String,
         girlfriendMode: Boolean,
         block: suspend (GenerativeModel) -> T
     ): T {
+        if (!isFirebaseInitialized()) {
+            throw IllegalStateException("Personal Gemini API Key required in this APK build")
+        }
         val primary = getOrCreateModel(
             modelName = "gemini-4-hydrogen",
             level = ThinkingLevel.LOW,
@@ -455,26 +495,47 @@ class ZaraAiEngine {
             suspend fun tryModels(models: List<String>): String? {
                 for (modelId in models) {
                     if (!tried.add(modelId)) continue
-                    var (status, responseText) = executeOnce(modelId, primaryPayload)
-                    if (status == 400 && systemInstruction.isNotBlank() &&
-                        responseText.contains("instruction", ignoreCase = true)
-                    ) {
-                        val fallbackPayload = buildPayload(includeSystemField = false)
-                        val retry = executeOnce(modelId, fallbackPayload)
-                        status = retry.first
-                        responseText = retry.second
-                    }
-                    if (status in 200..299) {
-                        val reply = parseGeminiRestReply(responseText)
-                        if (reply.isNotBlank()) {
-                            synchronized(workingModelCache) { workingModelCache[bucket] = modelId }
-                            return reply
+                    var attempt = 0
+                    while (attempt < 2) {
+                        attempt++
+                        val resultPair = try {
+                            var (status, responseText) = executeOnce(modelId, primaryPayload)
+                            if (status == 400 && systemInstruction.isNotBlank() &&
+                                responseText.contains("instruction", ignoreCase = true)
+                            ) {
+                                val fallbackPayload = buildPayload(includeSystemField = false)
+                                val retry = executeOnce(modelId, fallbackPayload)
+                                status = retry.first
+                                responseText = retry.second
+                            }
+                            status to responseText
+                        } catch (ioEx: Exception) {
+                            lastError = ioEx
+                            if (attempt < 2) {
+                                kotlinx.coroutines.delay(450L)
+                                continue
+                            }
+                            break
                         }
-                    } else {
-                        Log.w(TAG, "Gemini REST ($modelId) HTTP $status: ${responseText.take(220)}")
-                        lastError = IllegalStateException("Gemini API HTTP $status: ${responseText.take(160)}")
-                        if (status == 401 || status == 403 || (status == 400 && responseText.contains("API_KEY", ignoreCase = true))) {
-                            throw lastError!!
+                        val (status, responseText) = resultPair
+                        if (status in 200..299) {
+                            val reply = parseGeminiRestReply(responseText)
+                            if (reply.isNotBlank()) {
+                                synchronized(workingModelCache) { workingModelCache[bucket] = modelId }
+                                return reply
+                            }
+                            break
+                        } else {
+                            Log.w(TAG, "Gemini REST ($modelId) HTTP $status: ${responseText.take(220)}")
+                            lastError = IllegalStateException("Gemini API HTTP $status: ${responseText.take(160)}")
+                            if (status == 401 || status == 403 || (status == 400 && responseText.contains("API_KEY", ignoreCase = true))) {
+                                throw lastError!!
+                            }
+                            if ((status == 429 || status == 503 || status == 504) && attempt < 2) {
+                                kotlinx.coroutines.delay(500L)
+                                continue
+                            }
+                            break
                         }
                     }
                 }

@@ -67,8 +67,19 @@ class ZaraMainViewModel(
     private val todayKey: String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     private val stableDeviceId: String = DeviceTelemetryHelper.getStableDeviceId(appContext)
 
-    private val _isAdmin = MutableStateFlow(false)
-    val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
+    private val _firebaseAdmin = MutableStateFlow(false)
+    private val _localAdminUnlocked = MutableStateFlow(false)
+    val isAdmin: StateFlow<Boolean> = combine(_firebaseAdmin, _localAdminUnlocked) { fb, local ->
+        fb || local
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = false
+    )
+
+    fun grantLocalAdminAccess() {
+        _localAdminUnlocked.value = true
+    }
 
     val deviceSessionState: StateFlow<DeviceSession?> = repository.observeDeviceSession(stableDeviceId)
         .stateIn(
@@ -407,7 +418,7 @@ class ZaraMainViewModel(
             val user = safeFirebaseAuth()?.currentUser
             if (user != null && currentUserId != null && user.uid == currentUserId) {
                 val adminOk = repository.checkIsAdmin(user)
-                _isAdmin.value = adminOk
+                _firebaseAdmin.value = adminOk
                 preferences.setVerifiedAdminUid(if (adminOk) user.uid else "")
             } else {
                 preferences.setVerifiedAdminUid("")
@@ -465,7 +476,7 @@ class ZaraMainViewModel(
                 locationText = locationText
             )
             val adminOk = repository.checkIsAdmin(user)
-            _isAdmin.value = adminOk
+            _firebaseAdmin.value = adminOk
             preferences.setVerifiedAdminUid(if (adminOk) user.uid else "")
         }
     }
@@ -591,7 +602,7 @@ class ZaraMainViewModel(
     }
 
     fun setNotificationReaderEnabled(enabled: Boolean) {
-        if (!_isAdmin.value) return
+        if (!isAdmin.value) return
         viewModelScope.launch { preferences.setNotificationReaderEnabled(enabled) }
     }
 
@@ -666,7 +677,12 @@ class ZaraMainViewModel(
 
             val memoriesContext = memories.value.take(5).joinToString("; ")
             val enrichedPrompt = if (memoriesContext.isNotBlank()) {
-                "[यूज़र के बारे में यादें: $memoriesContext]\nयूज़र का सवाल: $prompt"
+                when (languageCode.lowercase()) {
+                    "bn" -> "[ইউজারের সম্পর্কে স্মৃতি: $memoriesContext]\nইউজারের কথা: $prompt"
+                    "en" -> "[User Memories: $memoriesContext]\nUser Message: $prompt"
+                    "hinglish" -> "[User ke baare mein yaadein: $memoriesContext]\nUser ka sawal: $prompt"
+                    else -> "[यूज़र के बारे में यादें: $memoriesContext]\nयूज़र का सवाल: $prompt"
+                }
             } else {
                 prompt
             }
@@ -677,7 +693,7 @@ class ZaraMainViewModel(
                 .getOrDefault(userGeminiApiKey.value.trim())
             val activeUserGeminiKey = if (personalKey.length >= 16) {
                 personalKey
-            } else if (_isAdmin.value) {
+            } else if (isAdmin.value) {
                 runCatching { preferences.adminStudioApiKeyFlow.first().trim() }.getOrDefault("")
             } else {
                 ""
@@ -792,7 +808,7 @@ class ZaraMainViewModel(
                     .getOrDefault(userGeminiApiKey.value.trim())
                 val activeUserGeminiKey = if (personalKey.length >= 16) {
                     personalKey
-                } else if (_isAdmin.value) {
+                } else if (isAdmin.value) {
                     runCatching { preferences.adminStudioApiKeyFlow.first().trim() }.getOrDefault("")
                 } else {
                     ""
@@ -856,7 +872,7 @@ class ZaraMainViewModel(
                     .getOrDefault(userGeminiApiKey.value.trim())
                 val activeUserGeminiKey = if (personalKey.length >= 16) {
                     personalKey
-                } else if (_isAdmin.value) {
+                } else if (isAdmin.value) {
                     runCatching { preferences.adminStudioApiKeyFlow.first().trim() }.getOrDefault("")
                 } else {
                     ""

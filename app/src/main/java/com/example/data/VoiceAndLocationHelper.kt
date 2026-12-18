@@ -241,8 +241,21 @@ class HindiVoiceController(context: Context) {
         tts?.setSpeechRate(preset.ttsRate)
     }
 
+    private fun targetLangPrefix(langCode: String): String = when (langCode.lowercase(Locale.ROOT)) {
+        "bn" -> "bn"
+        "en" -> "en"
+        else -> "hi"
+    }
+
     fun setLanguage(langCode: String) {
-        activeLanguageCode = langCode.lowercase(Locale.ROOT)
+        val normalized = langCode.lowercase(Locale.ROOT)
+        if (activeLanguageCode != normalized) {
+            activeLanguageCode = normalized
+            val desiredPrefix = targetLangPrefix(normalized)
+            if (selectedLocalVoice?.locale?.language?.equals(desiredPrefix, ignoreCase = true) != true) {
+                selectedLocalVoice = null
+            }
+        }
         if (ttsReady) {
             applyTtsLanguageLocale(tts, activeLanguageCode)
         }
@@ -683,14 +696,17 @@ class HindiVoiceController(context: Context) {
         }
         try {
             val onlineNow = ZaraOfflineBrain.isInternetAvailable(appContext)
-            // Always lock strictly confirmed installed female voice before every utterance (works with ZERO Gemini Key & OFFLINE!)
+            val desiredPrefix = targetLangPrefix(activeLanguageCode)
+            // Always lock strictly confirmed installed female voice matching the chosen Settings language!
             val activeVoice = selectedLocalVoice ?: tts?.voice
+            val matchesRequestedLang = activeVoice?.locale?.language?.equals(desiredPrefix, ignoreCase = true) == true
             val needsReselect = activeVoice == null ||
+                !matchesRequestedLang ||
                 !isVoiceInstalledAndUsable(activeVoice, onlineNow) ||
                 isVoiceMale(activeVoice) ||
                 !isKnownFemaleVoice(activeVoice)
             if (needsReselect) {
-                selectCuteFemaleVoiceForLanguage(tts, activeLanguageCode)
+                selectCuteFemaleVoiceForLanguage(tts, desiredPrefix)
             } else {
                 activeVoice.locale?.let { tts?.language = it }
                 tts?.voice = activeVoice

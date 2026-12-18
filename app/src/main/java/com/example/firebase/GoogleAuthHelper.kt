@@ -30,10 +30,16 @@ import kotlinx.coroutines.withContext
 
 private const val AUTH_TAG = "Auth"
 
+private const val FALLBACK_WEB_CLIENT_ID =
+    "323139697268-a2j3d8m1077h50bl1k54p3pco8etajmn.apps.googleusercontent.com"
+
 private fun resolveDefaultWebClientId(context: Context): String {
     val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-    if (resId == 0) return ""
-    return runCatching { context.getString(resId).trim() }.getOrDefault("")
+    if (resId != 0) {
+        val fromRes = runCatching { context.getString(resId).trim() }.getOrDefault("")
+        if (fromRes.isNotBlank()) return fromRes
+    }
+    return if (safeFirebaseAuth() != null) FALLBACK_WEB_CLIENT_ID else ""
 }
 
 tailrec fun Context?.findActivity(): Activity? = when (this) {
@@ -114,9 +120,14 @@ fun onGoogleSignInClicked(
         onAuthError("Google Sign-In के लिए Activity context उपलब्ध नहीं है।")
         return
     }
+    val auth = safeFirebaseAuth()
+    if (auth == null) {
+        onAuthError("এই APK বিল্ডে Firebase (google-services.json) যুক্ত করা নেই। নিচে থেকে লোকাল অ্যাডমিন মোড খুলুন অথবা সম্পূর্ণ প্রজেক্ট সিঙ্ক করে নতুন APK বানান।")
+        return
+    }
     val clientId = resolveDefaultWebClientId(context)
     if (clientId.isBlank()) {
-        onAuthError("Google Sign-In कॉन्फ़िगरेशन (default_web_client_id) नहीं मिला।")
+        onAuthError("Google Sign-In কনফিগারেশন (default_web_client_id) পাওয়া যায়নি। নিচে থেকে লোকাল অ্যাডমিন মোড খুলুন।")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -125,11 +136,6 @@ fun onGoogleSignInClicked(
         .build()
     scope.launch {
         try {
-            val auth = safeFirebaseAuth()
-            if (auth == null) {
-                onAuthError("Firebase कॉन्फ़िगरेशन इस बिल्ड में उपलब्ध नहीं है।")
-                return@launch
-            }
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken

@@ -116,18 +116,18 @@ class GeminiNeuralVoiceClient(context: Context) {
         girlfriendMode: Boolean,
         presetKey: String
     ): String {
-        val langShort = when (languageCode.lowercase(Locale.ROOT)) {
-            "bn" -> "sweet Bengali"
-            "en" -> "soft Indian English"
-            "hinglish" -> "sweet Hinglish"
-            else -> "sweet Hindi"
+        val langRule = when (languageCode.lowercase(Locale.ROOT)) {
+            "bn" -> "Bengali (বাংলা)"
+            "en" -> "Indian English"
+            "hinglish" -> "natural Hinglish"
+            else -> "Hindi (हिंदी)"
         }
         val tone = if (girlfriendMode) {
             "warm, softly smiling, affectionate young female"
         } else {
             "sweet, soft, cheerful young female"
         }
-        return "Say warmly in a $tone voice ($langShort): $text"
+        return "Read aloud ONLY the exact text below in $langRule with a $tone voice, without translating or adding extra words:\n$text"
     }
 
     suspend fun speakExpressive(
@@ -205,8 +205,9 @@ class GeminiNeuralVoiceClient(context: Context) {
                 }
             }
 
-            // Priority B: Built-in Firebase AI Logic TTS fallback (primary + 2.5 preview fallback, strict female Voice)
-            if (rawBytes == null) {
+            // Priority B: Built-in Firebase AI Logic TTS fallback (when FirebaseApp is initialized)
+            val firebaseReady = runCatching { com.google.firebase.FirebaseApp.getInstance() }.isSuccess
+            if (rawBytes == null && firebaseReady) {
                 val aiLogicModels = listOf(GEMINI_TTS_MODEL, GEMINI_REST_TTS_MODEL)
                 for (modelId in aiLogicModels) {
                     if (rawBytes != null) break

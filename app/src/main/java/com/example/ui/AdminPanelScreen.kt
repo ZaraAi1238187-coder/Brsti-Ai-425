@@ -239,6 +239,30 @@ fun AdminPanelScreen(
                 }
             }
 
+            val hasCloudAdminAuth = remember { com.example.firebase.safeFirebaseAuth()?.currentUser != null }
+            if (!hasCloudAdminAuth) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SolarAmber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = when (adminLanguage.lowercase()) {
+                            "en" -> "Local Admin Mode: Studio, Voice & Social API tools work. Sign in with Admin Google on a Firebase-configured APK to manage live cloud users & website sync."
+                            "hi" -> "लोकल एडमिन मोड: स्टूडियो, वॉइस और लोकल कंट्रोल काम करेंगे। लाइव क्लाउड यूज़र व वेबसाइट सिंक के लिए Firebase वाले APK में Google Sign-In करें।"
+                            else -> "লোকাল অ্যাডমিন মোড চালু: Creator Studio, ভয়েস ও লোকাল কন্ট্রোল কাজ করবে। লাইভ ক্লাউড ইউজার ও ওয়েবসাইট সিঙ্কের জন্য google-services.json সহ বিল্ডে Google Sign-In করুন।"
+                        },
+                        color = SolarAmber,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
             // 4 Scrollable Super Admin Tabs
             ScrollableTabRow(
                 selectedTabIndex = selectedTab,

@@ -591,7 +591,8 @@ private fun ZaraMainExperience(
                                 context = context,
                                 rawText = spokenText,
                                 languageCode = appLanguage,
-                                girlfriendMode = girlfriendMode
+                                girlfriendMode = girlfriendMode,
+                                websiteUrl = appConfig.premiumWebsiteUrl
                             )
                             if (cmdResult.handled) {
                                 mainViewModel.recordDeviceCommandExchange(spokenText, cmdResult.replyText)
@@ -707,7 +708,8 @@ private fun ZaraMainExperience(
                     context = context,
                     rawText = cmdParam,
                     languageCode = appLanguage,
-                    girlfriendMode = girlfriendMode
+                    girlfriendMode = girlfriendMode,
+                    websiteUrl = appConfig.premiumWebsiteUrl
                 )
                 if (res.handled) {
                     mainViewModel.recordDeviceCommandExchange(cmdParam, res.replyText)
@@ -793,7 +795,8 @@ private fun ZaraMainExperience(
                                 context = context,
                                 rawText = cmdText,
                                 languageCode = appLanguage,
-                                girlfriendMode = girlfriendMode
+                                girlfriendMode = girlfriendMode,
+                                websiteUrl = appConfig.premiumWebsiteUrl
                             )
                             if (devRes.handled) {
                                 if (autoSpeakHindi) voiceController.speakHindi(devRes.replyText)
@@ -947,7 +950,8 @@ private fun ZaraMainExperience(
             context = context,
             rawText = rawText,
             languageCode = appLanguage,
-            girlfriendMode = girlfriendMode
+            girlfriendMode = girlfriendMode,
+            websiteUrl = appConfig.premiumWebsiteUrl
         )
         if (cmdResult.handled) {
             mainViewModel.recordDeviceCommandExchange(rawText, cmdResult.replyText)
@@ -1824,6 +1828,10 @@ private fun ZaraMainExperience(
                                 isVerifiedAdmin = accessStatus.isAdmin,
                                 currentSignedInEmail = currentUserEmail,
                                 onAdminUnlocked = {
+                                    currentRoute = ZaraRoute.ADMIN_PANEL
+                                },
+                                onLocalAdminUnlocked = {
+                                    mainViewModel.grantLocalAdminAccess()
                                     currentRoute = ZaraRoute.ADMIN_PANEL
                                 },
                                 onSignOutAndRetry = {

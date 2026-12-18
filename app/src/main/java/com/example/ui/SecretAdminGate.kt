@@ -75,6 +75,7 @@ fun SecretAdminGateScreen(
     isVerifiedAdmin: Boolean,
     currentSignedInEmail: String,
     onAdminUnlocked: () -> Unit,
+    onLocalAdminUnlocked: () -> Unit = onAdminUnlocked,
     onSignOutAndRetry: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -89,6 +90,7 @@ fun SecretAdminGateScreen(
     var passwordVerified by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSigningIn by remember { mutableStateOf(false) }
+    val firebaseAvailable = remember { com.example.firebase.safeFirebaseAuth() != null }
 
     // Automatically enter Admin Panel as soon as both passcode AND verified Admin Google account pass
     LaunchedEffect(passwordVerified, isVerifiedAdmin) {
@@ -160,7 +162,7 @@ fun SecretAdminGateScreen(
                     }
 
                     Text(
-                        text = if (passwordVerified) "Admin Account Verify Karein" else "Hidden Admin Access",
+                        text = if (passwordVerified) "Admin Account Verify" else "Hidden Admin Access",
                         fontFamily = PlusJakartaSansFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 21.sp,
@@ -170,7 +172,7 @@ fun SecretAdminGateScreen(
 
                     if (!passwordVerified) {
                         Text(
-                            text = "Sirf authorized Admin ke liye. Aage badhne ke liye Admin password daalein.",
+                            text = "শুধু অনুমোদিত অ্যাডমিনের জন্য। এগোতে অ্যাডমিন পাসওয়ার্ড দিন।",
                             fontFamily = PlusJakartaSansFontFamily,
                             fontSize = 13.sp,
                             color = TextSecondary,
@@ -222,7 +224,7 @@ fun SecretAdminGateScreen(
                                     errorMessage = null
                                     passwordVerified = true
                                 } else {
-                                    errorMessage = "Galat password! Kripya sahi Admin password daalein."
+                                    errorMessage = "ভুল পাসওয়ার্ড! সঠিক অ্যাডমিন পাসওয়ার্ড দিন।"
                                 }
                             },
                             modifier = Modifier
@@ -236,7 +238,7 @@ fun SecretAdminGateScreen(
                             )
                         ) {
                             Text(
-                                text = "Password Verify Karein",
+                                text = "Password Verify করুন",
                                 fontFamily = PlusJakartaSansFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp
@@ -245,9 +247,11 @@ fun SecretAdminGateScreen(
                     } else {
                         Text(
                             text = if (isSignedIn && !isVerifiedAdmin) {
-                                "Signed in as $currentSignedInEmail, lekin yeh Admin account nahi hai. Kripya Admin Google account se sign in karein."
+                                "$currentSignedInEmail দিয়ে সাইন ইন করা আছে, কিন্তু এটি অ্যাডমিন অ্যাকাউন্ট নয়। অ্যাডমিন Google অ্যাকাউন্ট দিয়ে সাইন ইন করুন।"
+                            } else if (!firebaseAvailable) {
+                                "পাসওয়ার্ড ভেরিফাই হয়েছে! এই APK-তে Firebase কনফিগার না থাকায় সরাসরি লোকাল অ্যাডমিন প্যানেল খুলতে পারেন।"
                             } else {
-                                "Password verify ho gaya! Ab live Admin Panel kholne ke liye apne Admin Google account se sign in karein."
+                                "পাসওয়ার্ড ভেরিফাই হয়েছে! লাইভ অ্যাডমিন প্যানেল খুলতে আপনার অ্যাডমিন Google অ্যাকাউন্ট দিয়ে সাইন ইন করুন।"
                             },
                             fontFamily = PlusJakartaSansFontFamily,
                             fontSize = 13.sp,
@@ -265,69 +269,90 @@ fun SecretAdminGateScreen(
                             )
                         }
 
-                        Button(
-                            onClick = {
-                                if (isSignedIn && !isVerifiedAdmin) {
-                                    onSignOutAndRetry()
-                                }
-                                isSigningIn = true
-                                errorMessage = null
-                                onGoogleSignInClicked(
-                                    context = context,
-                                    credentialManager = credentialManager,
-                                    onAuthSuccess = {
-                                        isSigningIn = false
-                                    },
-                                    onAuthError = { msg ->
-                                        isSigningIn = false
-                                        errorMessage = msg
-                                    },
-                                    scope = scope,
-                                    onAuthCancelled = {
-                                        isSigningIn = false
+                        if (firebaseAvailable) {
+                            Button(
+                                onClick = {
+                                    if (isSignedIn && !isVerifiedAdmin) {
+                                        onSignOutAndRetry()
                                     }
-                                )
-                            },
-                            enabled = !isSigningIn,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("secret_admin_google_signin_button"),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.Transparent,
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(0.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.horizontalGradient(listOf(NeonCyan, ElectricViolet)),
-                                        shape = RoundedCornerShape(16.dp)
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (isSigningIn) {
-                                    CircularProgressIndicator(
-                                        color = Color.White,
-                                        strokeWidth = 2.5.dp,
-                                        modifier = Modifier.size(22.dp)
+                                    isSigningIn = true
+                                    errorMessage = null
+                                    onGoogleSignInClicked(
+                                        context = context,
+                                        credentialManager = credentialManager,
+                                        onAuthSuccess = {
+                                            isSigningIn = false
+                                        },
+                                        onAuthError = { msg ->
+                                            isSigningIn = false
+                                            errorMessage = msg
+                                        },
+                                        scope = scope,
+                                        onAuthCancelled = {
+                                            isSigningIn = false
+                                        }
                                     )
-                                } else {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, tint = Color.White)
-                                        Text(
-                                            text = "Admin Google Sign-In",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = Color.White
+                                },
+                                enabled = !isSigningIn,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("secret_admin_google_signin_button"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.Transparent,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.horizontalGradient(listOf(NeonCyan, ElectricViolet)),
+                                            shape = RoundedCornerShape(16.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isSigningIn) {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(22.dp)
                                         )
+                                    } else {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, tint = Color.White)
+                                            Text(
+                                                text = "Admin Google Sign-In",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = Color.White
+                                            )
+                                        }
                                     }
                                 }
+                            }
+                        }
+
+                        if (!firebaseAvailable || !errorMessage.isNullOrBlank()) {
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = onLocalAdminUnlocked,
+                                border = BorderStroke(1.dp, NeonCyan),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("secret_admin_local_unlock_button")
+                            ) {
+                                Text(
+                                    text = "অ্যাডমিন প্যানেল খুলুন (লোকাল মোড)",
+                                    color = NeonCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
                             }
                         }
                     }
