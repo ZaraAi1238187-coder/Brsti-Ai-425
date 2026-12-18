@@ -10,6 +10,7 @@ import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
+import android.provider.CallLog
 import android.provider.ContactsContract
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -306,7 +307,7 @@ object ZaraDeviceCommandHelper {
         }
     }
 
-    fun getInstalledLaunchableApps(context: Context, limit: Int = 500): List<InstalledAppItem> {
+    fun getInstalledLaunchableApps(context: Context, limit: Int = Int.MAX_VALUE): List<InstalledAppItem> {
         return try {
             val pm = context.packageManager
             val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
@@ -321,28 +322,37 @@ object ZaraDeviceCommandHelper {
                 val icon = info.loadIcon(pm) ?: return@mapNotNull null
                 InstalledAppItem(label = label, packageName = pkg, icon = icon)
             }
-            val merged = if (fromQuery.size >= 8) {
-                fromQuery
-            } else {
-                // Extra fallback for OEMs restricting queryIntentActivities
-                val installed = pm.getInstalledApplications(PackageManager.GET_META_DATA)
-                val extras = installed.mapNotNull { appInfo ->
-                    val pkg = appInfo.packageName
-                    if (pkg == context.packageName) return@mapNotNull null
-                    if (pm.getLaunchIntentForPackage(pkg) == null) return@mapNotNull null
-                    val label = pm.getApplicationLabel(appInfo)?.toString()?.trim().orEmpty()
-                    if (label.isBlank()) return@mapNotNull null
-                    val icon = runCatching { pm.getApplicationIcon(appInfo) }.getOrNull() ?: return@mapNotNull null
-                    InstalledAppItem(label = label, packageName = pkg, icon = icon)
-                }
-                fromQuery + extras
+            val installed = runCatching { pm.getInstalledApplications(PackageManager.GET_META_DATA) }.getOrDefault(emptyList())
+            val extras = installed.mapNotNull { appInfo ->
+                val pkg = appInfo.packageName
+                if (pkg == context.packageName) return@mapNotNull null
+                if (pm.getLaunchIntentForPackage(pkg) == null) return@mapNotNull null
+                val label = pm.getApplicationLabel(appInfo)?.toString()?.trim().orEmpty()
+                if (label.isBlank()) return@mapNotNull null
+                val icon = runCatching { pm.getApplicationIcon(appInfo) }.getOrNull() ?: return@mapNotNull null
+                InstalledAppItem(label = label, packageName = pkg, icon = icon)
             }
-            merged
+            (fromQuery + extras)
                 .distinctBy { it.packageName }
                 .sortedBy { it.label.lowercase(Locale.ROOT) }
                 .take(limit)
         } catch (_: Exception) {
             emptyList()
+        }
+    }
+
+    fun openPlayStoreAppDownload(context: Context, rawQuery: String): Boolean {
+        val cleanQuery = rawQuery.trim()
+        if (cleanQuery.isBlank()) return false
+        return try {
+            val marketUri = Uri.parse("market://search?q=${Uri.encode(cleanQuery)}&c=apps")
+            val marketIntent = Intent(Intent.ACTION_VIEW, marketUri).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(marketIntent)
+            true
+        } catch (_: Exception) {
+            openExternalUrl(context, "https://play.google.com/store/search?q=${Uri.encode(cleanQuery)}&c=apps")
         }
     }
 
@@ -415,7 +425,7 @@ object ZaraDeviceCommandHelper {
     }
 
     fun launchInstalledAppByName(context: Context, spokenQuery: String): InstalledAppItem? {
-        val apps = getInstalledLaunchableApps(context, limit = 500)
+        val apps = getInstalledLaunchableApps(context, limit = Int.MAX_VALUE)
         if (apps.isEmpty()) return null
         val match = matchSingleAppFromPool(apps, spokenQuery) ?: return null
         return if (launchAppByPackage(context, match.packageName)) match else null
@@ -426,7 +436,7 @@ object ZaraDeviceCommandHelper {
      * ("YouTube, Facebook ar WhatsApp eksathe kholo")!
      */
     fun launchMultipleAppsByName(context: Context, spokenQuery: String): List<InstalledAppItem> {
-        val apps = getInstalledLaunchableApps(context, limit = 500)
+        val apps = getInstalledLaunchableApps(context, limit = Int.MAX_VALUE)
         if (apps.isEmpty()) return emptyList()
         val parts = spokenQuery
             .split(Regex("(?i)(?:,|&|\\+|\\band\\b|\\baur\\b|এবং|আর|ও|और|तथा)"))
@@ -622,7 +632,9 @@ object ZaraDeviceCommandHelper {
         // 5. Scroll Up / Down & Swipe Left / Right across ANY open app
         val wantsScrollDown = listOf(
             "scroll down", "niche scroll", "niche karo", "नीचे स्क्रॉल", "नीचे करो", "नीचे जाओ",
-            "স্ক্রল ডাউন", "নিচে স্ক্রল", "নিচে নামাও", "নিচে যাও", "next reel", "next video", "अगला वीडियो", "পরের ভিডিও"
+            "স্ক্রল ডাউন", "নিচে স্ক্রল", "নিচে নামাও", "নিচে যাও", "নিচের দিকে যাও", "নিচের দিকে",
+            "মিসকল ডাউন", "স্কয়ার ডাউন", "কল ডাউন",
+            "next reel", "next video", "अगला वीडियो", "পরের ভিডিও"
         ).any { it in text }
         if (wantsScrollDown) {
             if (ZaraPhoneControlAccessibilityService.scrollDown()) {
@@ -1094,14 +1106,34 @@ object ZaraDeviceCommandHelper {
             }
         }
 
-        // 13. YouTube Direct Search / Play Voice Command
+        // 13. Universal In-App / Website Search & Play Store Download Commands
+        val wantsAppDownload = listOf(
+            "download ", "install ", "play store pe ", "play store par ",
+            "ডাউনলোড করো", "ডাউনলোড কর", "ডাউনলোড দাও", "ইনস্টল করো", "ইনস্টল কর", "প্লে স্টোরে",
+            "डाउनलोड करो", "इंस्टॉल करो", "प्ले स्टोर पर"
+        ).any { it in text }
+        if (wantsAppDownload) {
+            val targetApp = rawText
+                .replace(Regex("(?i)(download|install|play store pe|play store par|play store|app|apps|ডাউনলোড করো|ডাউনলোড কর|ডাউনলোড দাও|ডাউনলোড|ইনস্টল করো|ইনস্টল কর|ইনস্টল|প্লে স্টোরে|প্লে স্টোর|অ্যাপস|অ্যাপ|দাও|করে|করো|डाउनलोड करो|डाउनलोड|इंस्टॉल करो|इंस्टॉल|प्ले स्टोर पर|प्ले स्टोर|ऐप)"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (targetApp.length >= 2 && openPlayStoreAppDownload(context, targetApp)) {
+                val reply = when (lang) {
+                    "bn" -> "${babe}প্লে স্টোরে '$targetApp' ডাউনলোডের জন্য খুলে দিয়েছি!"
+                    "en" -> "${babe}Opening Play Store to download $targetApp!"
+                    else -> "${babe}प्ले स्टोर पर '$targetApp' डाउनलोड के लिए खोल दिया है!"
+                }
+                return DeviceCommandResult(handled = true, replyText = reply, launchedAppName = "Play Store")
+            }
+        }
+
         val wantsYoutubeSearch = listOf(
             "youtube pe ", "youtube par ", "youtube mein ", "youtube me ", "on youtube ",
             "ইউটিউবে ", "ইউটিউব এ ", "यूट्यूब पर ", "यूट्यूब में ", "play on youtube "
         ).firstOrNull { it in text }
         if (wantsYoutubeSearch != null) {
             val query = rawText.substringAfter(wantsYoutubeSearch, "")
-                .replace(Regex("(?i)(chalao|search karo|play karo|बजाओ|चलाओ|সার্চ করো|চালাও|খোলো|দেখাও)"), "")
+                .replace(Regex("(?i)(chalao|search karo|play karo|बजाओ|चलाओ|সার্চ করো|সার্চ কর|চালাও|খোলো|দেখাও)"), "")
                 .trim()
                 .ifBlank { rawText.replace(Regex("(?i)youtube|ইউটিউব|यूट्यूब"), "").trim() }
             if (query.isNotBlank()) {
@@ -1113,6 +1145,49 @@ object ZaraDeviceCommandHelper {
                         else -> "${babe}यूट्यूब पर '$query' सर्च करके खोल दिया है!"
                     }
                     return DeviceCommandResult(handled = true, replyText = reply, launchedAppName = "YouTube")
+                }
+            }
+        }
+
+        val inAppSearchTargets = listOf(
+            Triple(listOf("facebook pe ", "facebook par ", "facebook mein ", "ফেসবুকে ", "ফেসবুক এ ", "फेसबुक पर "), "Facebook") { q: String ->
+                "https://www.facebook.com/search/top?q=${Uri.encode(q)}"
+            },
+            Triple(listOf("instagram pe ", "instagram par ", "insta pe ", "ইনস্টাগ্রামে ", "ইন্সটাগ্রামে ", "इंस्टाग्राम पर "), "Instagram") { q: String ->
+                "https://www.instagram.com/${Uri.encode(q.replace(" ", ""))}/"
+            },
+            Triple(listOf("tiktok pe ", "tiktok par ", "টিকটকে ", "টিকটক এ ", "टिकटॉक पर "), "TikTok") { q: String ->
+                "https://www.tiktok.com/search?q=${Uri.encode(q)}"
+            },
+            Triple(listOf("maps pe ", "map pe ", "google maps ", "ম্যাপে ", "ম্যাপ এ ", "मैप पर "), "Maps") { q: String ->
+                "https://www.google.com/maps/search/?api=1&query=${Uri.encode(q)}"
+            },
+            Triple(listOf("amazon pe ", "amazon par ", "অ্যামাজনে ", "अमेज़न पर "), "Amazon") { q: String ->
+                "https://www.amazon.in/s?k=${Uri.encode(q)}"
+            },
+            Triple(listOf("daraz pe ", "daraz par ", "দারাজে ", "দারাজ এ "), "Daraz") { q: String ->
+                "https://www.daraz.com.bd/catalog/?q=${Uri.encode(q)}"
+            },
+            Triple(listOf("flipkart pe ", "flipkart par ", "ফ্লিপকার্টে ", "फ्लिपकार्ट पर "), "Flipkart") { q: String ->
+                "https://www.flipkart.com/search?q=${Uri.encode(q)}"
+            },
+            Triple(listOf("spotify pe ", "spotify par ", "স্পটিফাইতে ", "स्पॉटिफाई पर "), "Spotify") { q: String ->
+                "https://open.spotify.com/search/${Uri.encode(q)}"
+            }
+        )
+        for ((triggers, appLabel, urlBuilder) in inAppSearchTargets) {
+            val matchedTrigger = triggers.firstOrNull { it in text }
+            if (matchedTrigger != null) {
+                val q = rawText.substringAfter(matchedTrigger, "")
+                    .replace(Regex("(?i)(search karo|search|sarch|সার্চ করো|সার্চ কর|সার্চ|খোলো|দেখাও|सर्च करो|सर्च|खोलो|दिखाओ|চালাও)"), "")
+                    .trim()
+                if (q.isNotBlank() && openExternalUrl(context, urlBuilder(q))) {
+                    val reply = when (lang) {
+                        "bn" -> "${babe}$appLabel-এ '$q' সার্চ করে খুলে দিয়েছি!"
+                        "en" -> "${babe}Searching $appLabel for $q!"
+                        else -> "${babe}$appLabel पर '$q' सर्च करके खोल दिया है!"
+                    }
+                    return DeviceCommandResult(handled = true, replyText = reply, launchedAppName = appLabel)
                 }
             }
         }
@@ -1140,6 +1215,32 @@ object ZaraDeviceCommandHelper {
                     }
                     return DeviceCommandResult(handled = true, replyText = reply, launchedAppName = "Chrome")
                 }
+            }
+        }
+
+        // 14b. Missed Calls / Call Log Viewer
+        val wantsMissedCalls = listOf(
+            "missed call", "miss call", "call log", "call history",
+            "মিসড কল", "মিস কল", "কল হিস্ট্রি", "মিছ কল",
+            "मिस्ड कॉल", "मिस कॉल", "कॉल हिस्ट्री"
+        ).any { it in text } && "ডাউন" !in text && "down" !in text
+        if (wantsMissedCalls) {
+            val openedCallLog = runCatching {
+                val callLogIntent = Intent(Intent.ACTION_VIEW).apply {
+                    type = CallLog.Calls.CONTENT_TYPE
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                context.startActivity(callLogIntent)
+            }.isSuccess || runCatching {
+                context.startActivity(Intent(Intent.ACTION_DIAL).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK })
+            }.isSuccess
+            if (openedCallLog) {
+                val reply = when (lang) {
+                    "bn" -> "${babe}মিসড কল ও কল লিস্ট খুলে দিয়েছি!"
+                    "en" -> "${babe}Opened your missed calls and call history!"
+                    else -> "${babe}मिस्ड कॉल और कॉल लिस्ट खोल दी है!"
+                }
+                return DeviceCommandResult(handled = true, replyText = reply, launchedAppName = "Phone")
             }
         }
 

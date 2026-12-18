@@ -77,23 +77,23 @@ service cloud.firestore {
         (!('websiteConnected' in data) || data.websiteConnected is bool) &&
         data.freeTrialMinutes is int && data.freeTrialMinutes >= 1 && data.freeTrialMinutes <= 120 &&
         data.announcementHindi is string && data.announcementHindi.size() <= 300 &&
-        data.serverShutdown is bool &&
-        data.serverShutdownMessage is string && data.serverShutdownMessage.size() <= 300 &&
+        (!('serverShutdown' in data) || data.serverShutdown is bool) &&
+        (!('serverShutdownMessage' in data) || (data.serverShutdownMessage is string && data.serverShutdownMessage.size() <= 300)) &&
         (!('limitPopupTitle' in data) || (data.limitPopupTitle is string && data.limitPopupTitle.size() <= 120)) &&
         (!('limitPopupMessage' in data) || (data.limitPopupMessage is string && data.limitPopupMessage.size() <= 350)) &&
-        data.licensePriceText is string && data.licensePriceText.size() <= 40 &&
+        (!('licensePriceText' in data) || (data.licensePriceText is string && data.licensePriceText.size() <= 40)) &&
         (!('plan7DaysPriceText' in data) || (data.plan7DaysPriceText is string && data.plan7DaysPriceText.size() <= 40)) &&
         (!('plan30DaysPriceText' in data) || (data.plan30DaysPriceText is string && data.plan30DaysPriceText.size() <= 40)) &&
         (!('licenseDiscountText' in data) || (data.licenseDiscountText is string && data.licenseDiscountText.size() <= 80)) &&
-        data.licenseSubtitle is string && data.licenseSubtitle.size() <= 120 &&
+        (!('licenseSubtitle' in data) || (data.licenseSubtitle is string && data.licenseSubtitle.size() <= 120)) &&
         (!('licensePerksText' in data) || (data.licensePerksText is string && data.licensePerksText.size() <= 400)) &&
-        data.ownerName is string && data.ownerName.size() <= 80 &&
-        data.aboutTagline is string && data.aboutTagline.size() <= 120 &&
-        data.aboutDescription is string && data.aboutDescription.size() <= 400 &&
-        isValidOptionalUrl(data.telegramUrl) &&
-        isValidOptionalUrl(data.whatsappUrl) &&
-        data.privacyContactText is string && data.privacyContactText.size() <= 180 &&
-        data.customGamesJson is string && data.customGamesJson.size() <= 8000 &&
+        (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 80)) &&
+        (!('aboutTagline' in data) || (data.aboutTagline is string && data.aboutTagline.size() <= 120)) &&
+        (!('aboutDescription' in data) || (data.aboutDescription is string && data.aboutDescription.size() <= 400)) &&
+        (!('telegramUrl' in data) || isValidOptionalUrl(data.telegramUrl)) &&
+        (!('whatsappUrl' in data) || isValidOptionalUrl(data.whatsappUrl)) &&
+        (!('privacyContactText' in data) || (data.privacyContactText is string && data.privacyContactText.size() <= 180)) &&
+        (!('customGamesJson' in data) || (data.customGamesJson is string && data.customGamesJson.size() <= 8000)) &&
         (!('activeCodeHashesJson' in data) || (data.activeCodeHashesJson is string && data.activeCodeHashesJson.size() <= 12000)) &&
         (!('premiumButtonsJson' in data) || (data.premiumButtonsJson is string && data.premiumButtonsJson.size() <= 4000)) &&
         (!('adminNotificationReaderEnabled' in data) || data.adminNotificationReaderEnabled is bool) &&
@@ -182,6 +182,14 @@ service cloud.firestore {
               'displayName', 'deviceModel', 'locationText', 'trialSecondsUsed',
               'dailyUsageDate', 'selectedVoice', 'updatedAt', 'lastActiveAt'
             ]) &&
+            (
+              (
+                ('dailyUsageDate' in incoming()) &&
+                incoming().dailyUsageDate != '' &&
+                (!('dailyUsageDate' in existing()) || incoming().dailyUsageDate != existing().dailyUsageDate)
+              ) ||
+              incoming().trialSecondsUsed >= existing().trialSecondsUsed
+            ) &&
             incoming().lastActiveAt <= request.time
           ) ||
           // Action 3: Owner atomically redeems a valid unused 6-digit activation code

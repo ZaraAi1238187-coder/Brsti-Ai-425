@@ -87,6 +87,11 @@ class ZaraFloatingOverlayService : Service() {
     private var geminiApiKey: String = ""
     private var voiceGuardianEnabled: Boolean = false
     private var voiceGuardianProfile: String = ""
+    private var voiceGuardianSensitivity: String = "balanced"
+    @Volatile
+    private var guardianVerifiedUntilMs: Long = 0L
+    @Volatile
+    private var isVerifyingGuardian: Boolean = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -219,12 +224,21 @@ class ZaraFloatingOverlayService : Service() {
             intent.getStringExtra(EXTRA_VOICE_GUARDIAN_PROFILE)?.let {
                 voiceGuardianProfile = it
             }
+            intent.getStringExtra(EXTRA_VOICE_GUARDIAN_SENSITIVITY)?.let {
+                voiceGuardianSensitivity = it
+            }
             if (elevenKey != null) {
                 voiceController?.configureElevenLabs(elevenKey, "")
             }
             if (gemKey != null) {
                 geminiApiKey = gemKey
                 voiceController?.configureGeminiApiKey(geminiApiKey)
+            }
+            serviceScope.launch {
+                val prefs = preferences ?: return@launch
+                if (!intent.hasExtra(EXTRA_VOICE_GUARDIAN_SENSITIVITY)) {
+                    voiceGuardianSensitivity = runCatching { prefs.voiceGuardianSensitivityFlow.first() }.getOrDefault("balanced")
+                }
             }
         } else {
             // System restarted START_STICKY service after background reclaim: restore saved preferences
@@ -240,6 +254,7 @@ class ZaraFloatingOverlayService : Service() {
                 val savedGeminiKey = runCatching { prefs.userGeminiApiKeyFlow.first() }.getOrDefault("")
                 val savedVgEnabled = runCatching { prefs.voiceGuardianEnabledFlow.first() }.getOrDefault(false)
                 val savedVgProfile = runCatching { prefs.voiceGuardianProfileFlow.first() }.getOrDefault("")
+                val savedVgSensitivity = runCatching { prefs.voiceGuardianSensitivityFlow.first() }.getOrDefault("balanced")
                 mainHandler.post {
                     wakeWordEnabled = savedAlways
                     showOverlay = savedOverlay
@@ -250,6 +265,7 @@ class ZaraFloatingOverlayService : Service() {
                     geminiApiKey = savedGeminiKey
                     voiceGuardianEnabled = savedVgEnabled
                     voiceGuardianProfile = savedVgProfile
+                    voiceGuardianSensitivity = savedVgSensitivity
                     voiceController?.configureGeminiApiKey(geminiApiKey)
                     voiceController?.configureElevenLabs(savedElevenKey, "")
                     voiceController?.applyVoicePreset(voicePresetKey)
@@ -428,7 +444,10 @@ class ZaraFloatingOverlayService : Service() {
     }
 
     private fun startWakeWordListenCycle() {
-        if (!wakeWordEnabled || !isRunning) return
+        if (!wakeWordEnabled || !isRunning || forceUpdateBlocked) {
+            if (forceUpdateBlocked && isRecognizerListening) resetRecognizer()
+            return
+        }
         val hasAudioPerm = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.RECORD_AUDIO
@@ -439,7 +458,7 @@ class ZaraFloatingOverlayService : Service() {
         // When Zara is sleeping on screen OR app is in background, keep listening for "Zara" wake-word!
         val ttsBusy = voiceController?.isSpeaking?.value == true
         val yieldForActiveForeground = foregroundAppVisible && !foregroundCharacterSleeping
-        if (yieldForActiveForeground || foregroundMicBusy || ttsBusy || isProcessingCommand) {
+        if (yieldForActiveForeground || foregroundMicBusy || ttsBusy || isProcessingCommand || isVerifyingGuardian) {
             if (isRecognizerListening) {
                 resetRecognizer()
             }
@@ -450,6 +469,37 @@ class ZaraFloatingOverlayService : Service() {
         if (isRecognizerListening) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) return
 
+        val guardianActive = voiceGuardianEnabled && VoiceGuardianEngine.isProfileEnrolled(voiceGuardianProfile)
+        if (guardianActive && System.currentTimeMillis() > guardianVerifiedUntilMs) {
+            isVerifyingGuardian = true
+            serviceScope.launch {
+                val verifyResult = runCatching {
+                    VoiceGuardianEngine.verifyLiveSpeaker(
+                        context = applicationContext,
+                        enrolledJson = voiceGuardianProfile,
+                        sensitivity = voiceGuardianSensitivity,
+                        durationMs = 1350L
+                    )
+                }.getOrNull()
+                isVerifyingGuardian = false
+                mainHandler.post {
+                    when (verifyResult) {
+                        is com.example.data.VoiceVerifyResult.Verified -> {
+                            guardianVerifiedUntilMs = System.currentTimeMillis() + 9_000L
+                            beginBackgroundRecognizer()
+                        }
+                        else -> scheduleWakeWordListen(850L)
+                    }
+                }
+            }
+            return
+        }
+
+        beginBackgroundRecognizer()
+    }
+
+    private fun beginBackgroundRecognizer() {
+        if (!wakeWordEnabled || !isRunning || forceUpdateBlocked || isRecognizerListening) return
         try {
             if (speechRecognizer == null) {
                 speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
@@ -551,6 +601,7 @@ class ZaraFloatingOverlayService : Service() {
     }
 
     private fun handleBackgroundUtterance(rawSpoken: String) {
+        if (forceUpdateBlocked) return
         val lower = rawSpoken.lowercase(Locale.ROOT)
         val wakeTokens = listOf(
             "hey brsti", "hello brsti", "hey brishti", "hello brishti",
@@ -568,18 +619,6 @@ class ZaraFloatingOverlayService : Service() {
 
         // Wake Zara immediately from Sleep Standby!
         ZaraLiveVoiceSync.notifyWakeWordCalled()
-
-        if (isTrialExpired) {
-            awaitingFollowUpCommand = false
-            val limitMsg = when (languageCode) {
-                "bn" -> "আজকের ফ্রি লিমিট শেষ হয়ে গেছে। আনলিমিটেড ব্যবহারের জন্য বৃষ্টি প্রো অ্যাক্টিভেট করো।"
-                "en" -> "Today's free limit is over. Activate Brsti Pro for unlimited 24/7 voice access."
-                else -> "आज के फ्री मिनट खत्म हो गए हैं। अनलिमिटेड बात के लिए बृष्टि प्रो एक्टिवेट करो।"
-            }
-            voiceController?.speakHindi(limitMsg)
-            scheduleWakeWordListen(2500L)
-            return
-        }
 
         // Remove the wake word itself to extract the actual command/question
         var commandBody = rawSpoken
@@ -606,7 +645,7 @@ class ZaraFloatingOverlayService : Service() {
         awaitingFollowUpCommand = false
         isProcessingCommand = true
 
-        // 1. Instant 100% Offline-capable Full Mobile Control command (Open App, Torch, Scroll, Lock, Dial, Volume, Back, Home)
+        // 1. Instant 100% Offline-capable Full Mobile Control command ALWAYS executes regardless of trial expiry!
         val deviceCmd = ZaraDeviceCommandHelper.tryExecuteDeviceCommand(
             context = applicationContext,
             rawText = commandBody,
@@ -620,9 +659,27 @@ class ZaraFloatingOverlayService : Service() {
             return
         }
 
+        if (isTrialExpired) {
+            isProcessingCommand = false
+            val limitMsg = when (languageCode) {
+                "bn" -> "আজকের ফ্রি লিমিট শেষ হয়ে গেছে। আনলিমিটেড ব্যবহারের জন্য বৃষ্টি প্রো অ্যাক্টিভেট করো।"
+                "en" -> "Today's free limit is over. Activate Brsti Pro for unlimited 24/7 voice access."
+                else -> "आज के फ्री मिनट खत्म हो गए हैं। अनलिमिटेड बात के लिए बृष्टि प्रो एक्टिवेट करो।"
+            }
+            voiceController?.speakHindi(limitMsg)
+            scheduleWakeWordListen(2500L)
+            return
+        }
+
         // 2. Online Gemini AI OR Seamless On-Device Offline Brain when there is no internet!
         serviceScope.launch {
-            val userKey = preferences?.userGeminiApiKeyFlow?.first().orEmpty().trim()
+            val prefs = preferences
+            val isLocalOrCloudAdmin = runCatching {
+                prefs != null && (prefs.localAdminVerifiedFlow.first() || prefs.verifiedAdminUidFlow.first().isNotBlank())
+            }.getOrDefault(false)
+            val userKey = prefs?.userGeminiApiKeyFlow?.first().orEmpty().trim().ifBlank {
+                if (isLocalOrCloudAdmin) prefs?.adminStudioApiKeyFlow?.first().orEmpty().trim() else ""
+            }
             if (userKey.isNotBlank()) {
                 voiceController?.configureGeminiApiKey(userKey)
             }
@@ -899,6 +956,7 @@ class ZaraFloatingOverlayService : Service() {
         private const val EXTRA_GEMINI_API_KEY = "extra_gemini_api_key"
         private const val EXTRA_VOICE_GUARDIAN_ENABLED = "extra_voice_guardian_enabled"
         private const val EXTRA_VOICE_GUARDIAN_PROFILE = "extra_voice_guardian_profile"
+        private const val EXTRA_VOICE_GUARDIAN_SENSITIVITY = "extra_voice_guardian_sensitivity"
 
         @Volatile
         var isRunning: Boolean = false
@@ -913,6 +971,9 @@ class ZaraFloatingOverlayService : Service() {
         @Volatile
         private var foregroundCharacterSleeping: Boolean = false
 
+        @Volatile
+        private var forceUpdateBlocked: Boolean = false
+
         fun setForegroundMicBusy(busy: Boolean) {
             foregroundMicBusy = busy
         }
@@ -923,6 +984,10 @@ class ZaraFloatingOverlayService : Service() {
 
         fun setForegroundCharacterSleeping(sleeping: Boolean) {
             foregroundCharacterSleeping = sleeping
+        }
+
+        fun setForceUpdateBlocked(blocked: Boolean) {
+            forceUpdateBlocked = blocked
         }
 
         fun start(
@@ -938,7 +1003,8 @@ class ZaraFloatingOverlayService : Service() {
             elevenLabsVoiceId: String = "",
             geminiApiKey: String = "",
             voiceGuardianEnabled: Boolean = false,
-            voiceGuardianProfile: String = ""
+            voiceGuardianProfile: String = "",
+            voiceGuardianSensitivity: String = "balanced"
         ) {
             val hasOverlay = showOverlay && Settings.canDrawOverlays(context)
             val hasMic = wakeWordEnabled && ContextCompat.checkSelfPermission(
@@ -964,6 +1030,7 @@ class ZaraFloatingOverlayService : Service() {
                 putExtra(EXTRA_GEMINI_API_KEY, geminiApiKey)
                 putExtra(EXTRA_VOICE_GUARDIAN_ENABLED, voiceGuardianEnabled)
                 putExtra(EXTRA_VOICE_GUARDIAN_PROFILE, voiceGuardianProfile)
+                putExtra(EXTRA_VOICE_GUARDIAN_SENSITIVITY, voiceGuardianSensitivity)
             }
             try {
                 ContextCompat.startForegroundService(context, intent)

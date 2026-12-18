@@ -53,13 +53,13 @@ class ZaraNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
-        val authUser = safeFirebaseAuth()?.currentUser ?: return
+        val authUser = safeFirebaseAuth()?.currentUser
         val pkg = sbn.packageName ?: return
         if (pkg == packageName || pkg == "android" || pkg == "com.android.systemui") return
 
         val notification = sbn.notification ?: return
         val flags = notification.flags
-        // Skip ongoing foreground notifications & group summaries so Zara only reads real new alerts
+        // Skip ongoing foreground notifications & group summaries so Brsti only reads real new alerts
         if ((flags and Notification.FLAG_ONGOING_EVENT) != 0) return
         if ((flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
@@ -67,15 +67,19 @@ class ZaraNotificationListenerService : NotificationListenerService() {
         val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val rawConversation = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim().orEmpty()
         val rawSubText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+        val rawBigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
         val rawText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+            .ifBlank { rawBigText }
 
+        val isBrowserApp = isBrowserOrWebsiteApp(pkg)
         val senderName = when {
+            isBrowserApp && rawSubText.isNotBlank() && rawTitle.isNotBlank() -> "$rawSubText — $rawTitle"
             rawConversation.isNotBlank() && rawTitle.isNotBlank() && !rawTitle.equals(rawConversation, ignoreCase = true) ->
                 "$rawTitle ($rawConversation)"
             rawTitle.isNotBlank() -> rawTitle
             rawSubText.isNotBlank() -> rawSubText
             else -> ""
-        }.take(60)
+        }.take(72)
 
         if (senderName.isBlank() && rawText.isBlank()) return
 
@@ -86,17 +90,25 @@ class ZaraNotificationListenerService : NotificationListenerService() {
         if (now - lastAt < 6_000L) return
         recentAnnouncementTimes[dedupeKey] = now
 
-        val appLabel = resolveFriendlyAppName(pkg)
+        val appLabel = if (isBrowserApp && rawSubText.isNotBlank()) {
+            rawSubText.take(36)
+        } else {
+            resolveFriendlyAppName(pkg)
+        }
         val isSocialApp = isSocialOrMessagingApp(pkg)
 
         serviceScope.launch {
             val prefs = preferences ?: return@launch
             // STRICT SUPER-ADMIN-ONLY GATE: Regular user accounts MUST NEVER hear incoming message alerts!
-            val isBootstrappedAdmin = authUser.email?.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) == true &&
+            val isBootstrappedAdmin = authUser != null &&
+                authUser.email?.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) == true &&
                 authUser.isEmailVerified
             val verifiedAdminUid = prefs.verifiedAdminUidFlow.first()
-            val isSuperAdmin = isBootstrappedAdmin ||
-                (verifiedAdminUid.isNotBlank() && verifiedAdminUid == authUser.uid)
+            val isCloudVerifiedAdmin = authUser != null &&
+                verifiedAdminUid.isNotBlank() &&
+                verifiedAdminUid == authUser.uid
+            val isLocalAdmin = prefs.localAdminVerifiedFlow.first()
+            val isSuperAdmin = isBootstrappedAdmin || isCloudVerifiedAdmin || isLocalAdmin
             if (!isSuperAdmin) return@launch
 
             val readerEnabled = prefs.notificationReaderEnabledFlow.first()
@@ -108,7 +120,9 @@ class ZaraNotificationListenerService : NotificationListenerService() {
             val voicePreset = prefs.voicePresetFlow.first()
             val gfMode = prefs.girlfriendModeFlow.first()
             val elevenKey = prefs.elevenLabsApiKeyFlow.first()
-            val geminiKey = prefs.userGeminiApiKeyFlow.first()
+            val geminiKey = prefs.userGeminiApiKeyFlow.first().ifBlank {
+                prefs.adminStudioApiKeyFlow.first()
+            }
 
             voiceController?.configureGeminiApiKey(geminiKey)
             voiceController?.configureElevenLabs(elevenKey, "")
@@ -131,8 +145,9 @@ class ZaraNotificationListenerService : NotificationListenerService() {
             val announcement = buildAnnouncementLine(
                 lang = lang,
                 appName = appLabel,
-                senderName = senderName,
-                isSocial = isSocialApp
+                senderName = if (isBrowserApp) rawTitle.ifBlank { senderName } else senderName,
+                isSocial = isSocialApp,
+                isWebsite = isBrowserApp
             )
             voiceController?.speakHindi(announcement)
         }
@@ -195,16 +210,20 @@ class ZaraNotificationListenerService : NotificationListenerService() {
         lang: String,
         appName: String,
         senderName: String,
-        isSocial: Boolean
+        isSocial: Boolean,
+        isWebsite: Boolean = false
     ): String {
         val cleanSender = senderName
             .replace(Regex("\\d+\\s+new\\s+messages?", RegexOption.IGNORE_CASE), "")
             .replace("অ্যাকাউন্ট", "")
             .trim()
 
-        // STRICT RULE: Announce ONLY clean sender name + app name cleanly; never say "অ্যাকাউন্ট থেকে" or read message body!
         return when (lang) {
             "bn" -> when {
+                isWebsite && cleanSender.isNotBlank() ->
+                    "$appName ওয়েবসাইট থেকে $cleanSender নোটিফিকেশন এসেছে।"
+                isWebsite ->
+                    "$appName ওয়েবসাইট থেকে নতুন নোটিফিকেশন এসেছে।"
                 cleanSender.isNotBlank() && isSocial ->
                     "$appName থেকে $cleanSender মেসেজ দিয়েছে।"
                 cleanSender.isNotBlank() ->
@@ -213,6 +232,10 @@ class ZaraNotificationListenerService : NotificationListenerService() {
                     "$appName থেকে নতুন মেসেজ এসেছে।"
             }
             "en" -> when {
+                isWebsite && cleanSender.isNotBlank() ->
+                    "Website alert from $appName: $cleanSender."
+                isWebsite ->
+                    "New website notification from $appName."
                 cleanSender.isNotBlank() && isSocial ->
                     "$appName message from $cleanSender."
                 cleanSender.isNotBlank() ->
@@ -221,6 +244,10 @@ class ZaraNotificationListenerService : NotificationListenerService() {
                     "New notification on $appName."
             }
             "hinglish" -> when {
+                isWebsite && cleanSender.isNotBlank() ->
+                    "$appName website se $cleanSender notification aaya hai."
+                isWebsite ->
+                    "$appName website se naya notification aaya hai."
                 cleanSender.isNotBlank() && isSocial ->
                     "$appName par $cleanSender ka message aaya hai."
                 cleanSender.isNotBlank() ->
@@ -229,6 +256,10 @@ class ZaraNotificationListenerService : NotificationListenerService() {
                     "$appName se naya message aaya hai."
             }
             else -> when {
+                isWebsite && cleanSender.isNotBlank() ->
+                    "$appName वेबसाइट से $cleanSender का नोटिफिकेशन आया है।"
+                isWebsite ->
+                    "$appName वेबसाइट से नया नोटिफिकेशन आया है।"
                 cleanSender.isNotBlank() && isSocial ->
                     "$appName पर $cleanSender का नया मैसेज आया है।"
                 cleanSender.isNotBlank() ->
@@ -237,6 +268,16 @@ class ZaraNotificationListenerService : NotificationListenerService() {
                     "$appName ऐप से नया मैसेज आया है।"
             }
         }
+    }
+
+    private fun isBrowserOrWebsiteApp(pkg: String): Boolean {
+        val p = pkg.lowercase(Locale.ROOT)
+        return listOf(
+            "com.android.chrome", "com.chrome", "com.microsoft.emmx",
+            "com.brave.browser", "com.sec.android.app.sbrowser",
+            "org.mozilla.firefox", "com.opera.browser", "com.opera.mini",
+            "com.ucmobile", "com.vivaldi.browser", "com.duckduckgo"
+        ).any { it in p }
     }
 
     private fun isSocialOrMessagingApp(pkg: String): Boolean {
@@ -265,6 +306,12 @@ class ZaraNotificationListenerService : NotificationListenerService() {
             "com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.zhiliaoapp.musically.go" -> "TikTok"
             "com.discord" -> "Discord"
             "com.linkedin.android" -> "LinkedIn"
+            "com.android.chrome" -> "Chrome"
+            "com.microsoft.emmx" -> "Edge"
+            "com.brave.browser" -> "Brave"
+            "com.sec.android.app.sbrowser" -> "Samsung Internet"
+            "org.mozilla.firefox" -> "Firefox"
+            "com.opera.browser", "com.opera.mini.native" -> "Opera"
             else -> try {
                 val pm = packageManager
                 val appInfo = pm.getApplicationInfo(pkg, 0)
