@@ -63,7 +63,7 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon
 
-      - name: Prepare release tag and APK filename
+      - name: Prepare, sign (v1+v2+v3), and verify APK
         id: meta
         run: |
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
@@ -73,11 +73,37 @@ jobs:
           fi
           ASSET_NAME="brsti-ai-${TAG}.apk"
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/${ASSET_NAME}"
-          test -s "dist/${ASSET_NAME}"
+          RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
+          OUT_APK="dist/${ASSET_NAME}"
+          test -s "$RAW_APK"
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS="$(ls -d "${SDK_ROOT}"/build-tools/* 2>/dev/null | sort -V | tail -n1)"
+          if [ -n "$BUILD_TOOLS" ] && [ -x "$BUILD_TOOLS/zipalign" ] && [ -x "$BUILD_TOOLS/apksigner" ]; then
+            "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$RAW_APK" "dist/aligned.apk"
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks debug.keystore \
+              --ks-pass pass:android \
+              --ks-key-alias androiddebugkey \
+              --key-pass pass:android \
+              --min-sdk-version 24 \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --out "$OUT_APK" \
+              "dist/aligned.apk"
+            rm -f "dist/aligned.apk"
+            "$BUILD_TOOLS/zipalign" -c -P 16 4 "$OUT_APK"
+            "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT_APK"
+          else
+            echo "::warning::Android build-tools not found; copying Gradle-signed APK directly"
+            cp "$RAW_APK" "$OUT_APK"
+          fi
+
+          test -s "$OUT_APK"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "asset_name=${ASSET_NAME}" >> "$GITHUB_OUTPUT"
-          echo "asset_path=dist/${ASSET_NAME}" >> "$GITHUB_OUTPUT"
+          echo "asset_path=${OUT_APK}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK as Actions Artifact
         uses: actions/upload-artifact@v4
