@@ -310,14 +310,14 @@ fun ZaraNavigationDrawerSheet(
                         }
                         Column {
                             Text(
-                                text = "Brsti",
+                                text = "Brsti Ai",
                                 fontFamily = PlusJakartaSansFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 20.sp,
                                 color = palette.textPrimary
                             )
                             Text(
-                                text = "by Brsti Ai",
+                                text = "Smart Voice & Chat AI",
                                 fontFamily = PlusJakartaSansFontFamily,
                                 fontSize = 12.sp,
                                 color = palette.textSecondary

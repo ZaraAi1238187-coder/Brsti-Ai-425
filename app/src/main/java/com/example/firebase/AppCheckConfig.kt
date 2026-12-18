@@ -4,10 +4,14 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.example.BuildConfig
+import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 
 private const val TAG = "AppCheckInit"
 
@@ -16,10 +20,34 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+fun ensureFirebaseSafe(context: Context): Boolean {
+    return try {
+        if (FirebaseApp.getApps(context).isNotEmpty()) {
+            true
+        } else {
+            FirebaseApp.initializeApp(context) != null
+        }
+    } catch (t: Throwable) {
+        Log.w(TAG, "FirebaseApp unavailable in this build: ${t.message}")
+        false
+    }
+}
+
+fun safeFirebaseAuth(): FirebaseAuth? = runCatching {
+    FirebaseApp.getInstance()
+    Firebase.auth
+}.getOrNull()
+
+fun safeFirebaseFirestore(databaseId: String): FirebaseFirestore? = runCatching {
+    FirebaseApp.getInstance()
+    FirebaseFirestore.getInstance(databaseId)
+}.getOrNull()
+
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+        if (!ensureFirebaseSafe(context)) {
+            Log.w(TAG, "Skipping AppCheck: FirebaseApp not configured in this APK.")
+            return
         }
 
         if (BuildConfig.DEBUG) {

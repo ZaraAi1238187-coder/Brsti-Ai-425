@@ -126,7 +126,7 @@
         <activity
             android:name=".ZaraGalaxyLauncherActivity"
             android:exported="true"
-            android:label="Brsti Galaxy Launcher"
+            android:label="Brsti Ai Galaxy Launcher"
             android:launchMode="singleTask"
             android:stateNotNeeded="true"
             android:theme="@style/Theme.MyApplication">

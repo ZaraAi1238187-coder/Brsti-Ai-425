@@ -4,10 +4,10 @@ import android.content.Context
 import com.example.R
 import com.example.firebase.OperationType
 import com.example.firebase.handleFirestoreError
-import com.google.firebase.Firebase
+import com.example.firebase.safeFirebaseAuth
+import com.example.firebase.safeFirebaseFirestore
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -24,19 +24,23 @@ import kotlinx.coroutines.tasks.await
 import java.security.SecureRandom
 
 class ZaraFirestoreRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth? = safeFirebaseAuth()
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
+        safeFirebaseFirestore(
             context.applicationContext.getString(R.string.firestore_database_id)
         )
     )
 
     private val secureRandom = SecureRandom()
 
+    private fun requireDb(): FirebaseFirestore {
+        return db ?: throw IllegalStateException("क्लाउड डेटाबेस इस बिल्ड में कॉन्फ़िगर नहीं है।")
+    }
+
     private fun requireUserId(): String {
-        return auth.currentUser?.uid
+        return auth?.currentUser?.uid
             ?: throw IllegalStateException("Firestore एक्सेस करने से पहले Google से साइन इन करना आवश्यक है।")
     }
 
@@ -45,9 +49,10 @@ class ZaraFirestoreRepository(
             user.isEmailVerified
         if (emailMatches) return true
 
+        val firestore = db ?: return false
         val path = "admins/${user.uid}"
         return try {
-            val snap = db.collection("admins").document(user.uid).get().await()
+            val snap = firestore.collection("admins").document(user.uid).get().await()
             snap.exists()
         } catch (e: CancellationException) {
             throw e
@@ -65,7 +70,7 @@ class ZaraFirestoreRepository(
         val uid = user.uid
         val path = "users/$uid"
         return try {
-            val docRef = db.collection("users").document(uid)
+            val docRef = requireDb().collection("users").document(uid)
             val snap = docRef.get().await()
             val safeName = (user.displayName?.takeIf { it.isNotBlank() } ?: "Brsti User").take(80)
             val safeEmail = (user.email ?: "").take(120)
@@ -126,10 +131,15 @@ class ZaraFirestoreRepository(
     }
 
     fun observeUserProfile(uid: String): Flow<UserProfile?> = flow {
+        val firestore = db
+        if (firestore == null) {
+            emit(null)
+            return@flow
+        }
         require(uid.isNotBlank()) { "User ID must not be blank" }
         val path = "users/$uid"
         emitAll(
-            db.collection("users").document(uid)
+            firestore.collection("users").document(uid)
                 .snapshots()
                 .map { snap ->
                     if (snap.exists()) {
@@ -147,7 +157,7 @@ class ZaraFirestoreRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val ex = firestoreError ?: (error as? Exception)
-                    if (ex != null && auth.currentUser?.uid == uid) {
+                    if (ex != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(ex, OperationType.GET, path)
                     }
                     throw error
@@ -161,8 +171,13 @@ class ZaraFirestoreRepository(
      * About/Privacy copy, Announcements, and Custom Games list!
      */
     fun observePublicAppConfig(): Flow<AppConfig> = flow {
+        val firestore = db
+        if (firestore == null) {
+            emit(AppConfig())
+            return@flow
+        }
         emitAll(
-            db.collection("publicConfig").document("main")
+            firestore.collection("publicConfig").document("main")
                 .snapshots()
                 .map { snap ->
                     if (snap.exists()) {
@@ -188,10 +203,15 @@ class ZaraFirestoreRepository(
      * Full authenticated app config stream (includes Admin-managed ElevenLabs / Firebase Web keys).
      */
     fun observeAppConfig(): Flow<AppConfig> = flow {
+        val firestore = db
+        if (firestore == null) {
+            emit(AppConfig())
+            return@flow
+        }
         val uid = requireUserId()
         val path = "appConfig/main"
         emitAll(
-            db.collection("appConfig").document("main")
+            firestore.collection("appConfig").document("main")
                 .snapshots()
                 .map { snap ->
                     if (snap.exists()) {
@@ -209,7 +229,7 @@ class ZaraFirestoreRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val ex = firestoreError ?: (error as? Exception)
-                    if (ex != null && auth.currentUser?.uid == uid) {
+                    if (ex != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(ex, OperationType.GET, path)
                     }
                     throw error
@@ -218,10 +238,15 @@ class ZaraFirestoreRepository(
     }
 
     fun observeMessages(uid: String): Flow<List<ChatMessage>> = flow {
+        val firestore = db
+        if (firestore == null) {
+            emit(emptyList())
+            return@flow
+        }
         require(uid.isNotBlank()) { "User ID must not be blank" }
         val path = "users/$uid/messages"
         emitAll(
-            db.collection("users").document(uid).collection("messages")
+            firestore.collection("users").document(uid).collection("messages")
                 .orderBy("createdAt", Query.Direction.ASCENDING)
                 .snapshots()
                 .map { snap ->
@@ -236,7 +261,7 @@ class ZaraFirestoreRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val ex = firestoreError ?: (error as? Exception)
-                    if (ex != null && auth.currentUser?.uid == uid) {
+                    if (ex != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(ex, OperationType.LIST, path)
                     }
                     throw error
@@ -267,7 +292,7 @@ class ZaraFirestoreRepository(
                 updates["trialSecondsUsed"] = trialSecondsUsed.coerceIn(0L, 86400L)
             }
             if (dailyUsageDate != null) updates["dailyUsageDate"] = dailyUsageDate.take(20)
-            db.collection("users").document(uid).update(updates).await()
+            requireDb().collection("users").document(uid).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -285,7 +310,7 @@ class ZaraFirestoreRepository(
             val trimmed = content.trim().take(4000)
             if (trimmed.isEmpty()) return Result.success(Unit)
             val safeSender = if (sender == "zara") "zara" else "user"
-            val docRef = db.collection("users").document(uid).collection("messages").document()
+            val docRef = requireDb().collection("users").document(uid).collection("messages").document()
             docRef.set(
                 mapOf(
                     "sender" to safeSender,
@@ -307,10 +332,11 @@ class ZaraFirestoreRepository(
         return try {
             val currentUid = requireUserId()
             check(currentUid == uid) { "Cross-user delete rejected." }
-            val snap = db.collection("users").document(uid).collection("messages").get().await()
+            val firestore = requireDb()
+            val snap = firestore.collection("users").document(uid).collection("messages").get().await()
             if (snap.isEmpty) return Result.success(Unit)
             snap.documents.chunked(400).forEach { chunk ->
-                val batch = db.batch()
+                val batch = firestore.batch()
                 chunk.forEach { batch.delete(it.reference) }
                 batch.commit().await()
             }
@@ -336,8 +362,9 @@ class ZaraFirestoreRepository(
         return try {
             val currentUid = requireUserId()
             check(currentUid == uid) { "Cross-user redemption rejected." }
+            val firestore = requireDb()
 
-            val codeRef = db.collection("promoCodes").document(code)
+            val codeRef = firestore.collection("promoCodes").document(code)
             val codeSnap = codeRef.get().await()
             if (!codeSnap.exists()) {
                 return Result.failure(IllegalStateException("यह 6 अंकों का कोड मान्य नहीं है।"))
@@ -347,8 +374,8 @@ class ZaraFirestoreRepository(
                 return Result.failure(IllegalStateException("यह कोड पहले ही उपयोग किया जा चुका है।"))
             }
 
-            val userRef = db.collection("users").document(uid)
-            val batch = db.batch()
+            val userRef = firestore.collection("users").document(uid)
+            val batch = firestore.batch()
             batch.update(
                 codeRef,
                 mapOf(
@@ -380,10 +407,15 @@ class ZaraFirestoreRepository(
     // --- Admin-only Queries & Operations ---
 
     fun observeAllUsers(): Flow<List<UserProfile>> = flow {
+        val firestore = db
+        if (firestore == null) {
+            emit(emptyList())
+            return@flow
+        }
         val uid = requireUserId()
         val path = "users"
         emitAll(
-            db.collection("users")
+            firestore.collection("users")
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -397,7 +429,7 @@ class ZaraFirestoreRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val ex = firestoreError ?: (error as? Exception)
-                    if (ex != null && auth.currentUser?.uid == uid) {
+                    if (ex != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(ex, OperationType.LIST, path)
                     }
                     throw error
@@ -406,10 +438,15 @@ class ZaraFirestoreRepository(
     }
 
     fun observeAllPromoCodes(): Flow<List<PromoCode>> = flow {
+        val firestore = db
+        if (firestore == null) {
+            emit(emptyList())
+            return@flow
+        }
         val uid = requireUserId()
         val path = "promoCodes"
         emitAll(
-            db.collection("promoCodes")
+            firestore.collection("promoCodes")
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -423,7 +460,7 @@ class ZaraFirestoreRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val ex = firestoreError ?: (error as? Exception)
-                    if (ex != null && auth.currentUser?.uid == uid) {
+                    if (ex != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(ex, OperationType.LIST, path)
                     }
                     throw error
@@ -444,7 +481,7 @@ class ZaraFirestoreRepository(
         if (cleanId.length < 4) return Result.failure(IllegalArgumentException("Invalid device ID"))
         val path = "deviceSessions/$cleanId"
         return try {
-            val docRef = db.collection("deviceSessions").document(cleanId)
+            val docRef = requireDb().collection("deviceSessions").document(cleanId)
             val snap = docRef.get().await()
             val safeName = displayName.trim().ifBlank { phoneModel.ifBlank { "Brsti User" } }.take(80)
             val safePhone = phoneModel.trim().ifBlank { "Android Phone" }.take(120)
@@ -508,13 +545,18 @@ class ZaraFirestoreRepository(
     }
 
     fun observeDeviceSession(deviceId: String): Flow<DeviceSession?> = flow {
+        val firestore = db
+        if (firestore == null) {
+            emit(null)
+            return@flow
+        }
         val cleanId = deviceId.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(64)
         if (cleanId.length < 4) {
             emit(null)
             return@flow
         }
         emitAll(
-            db.collection("deviceSessions").document(cleanId)
+            firestore.collection("deviceSessions").document(cleanId)
                 .snapshots()
                 .map { snap ->
                     if (snap.exists()) {
@@ -537,9 +579,14 @@ class ZaraFirestoreRepository(
     }
 
     fun observeAllDeviceSessions(): Flow<List<DeviceSession>> = flow {
+        val firestore = db
+        if (firestore == null) {
+            emit(emptyList())
+            return@flow
+        }
         requireUserId()
         emitAll(
-            db.collection("deviceSessions")
+            firestore.collection("deviceSessions")
                 .orderBy("lastActiveAt", Query.Direction.DESCENDING)
                 .snapshots()
                 .map { snap ->
@@ -575,7 +622,7 @@ class ZaraFirestoreRepository(
             } else {
                 System.currentTimeMillis() + (durationDays.toLong() * 86_400_000L)
             }
-            db.collection(col).document(docId).update(
+            requireDb().collection(col).document(docId).update(
                 mapOf(
                     "premiumActive" to active,
                     "premiumExpiresAtMillis" to expiresAt,
@@ -599,7 +646,7 @@ class ZaraFirestoreRepository(
         return try {
             requireUserId()
             require(docId.isNotBlank())
-            db.collection(col).document(docId).update(
+            requireDb().collection(col).document(docId).update(
                 mapOf(
                     "banned" to banned,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -622,7 +669,7 @@ class ZaraFirestoreRepository(
         return try {
             requireUserId()
             require(docId.isNotBlank())
-            db.collection(col).document(docId).delete().await()
+            requireDb().collection(col).document(docId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -636,7 +683,7 @@ class ZaraFirestoreRepository(
         return try {
             requireUserId()
             val now = System.currentTimeMillis()
-            val snap = db.collection("deviceSessions").get().await()
+            val snap = requireDb().collection("deviceSessions").get().await()
             var removed = 0
             snap.documents.forEach { doc ->
                 val banned = doc.getBoolean("banned") == true
@@ -662,7 +709,7 @@ class ZaraFirestoreRepository(
         return try {
             requireUserId()
             require(targetUid.isNotBlank())
-            db.collection("users").document(targetUid).update(
+            requireDb().collection("users").document(targetUid).update(
                 mapOf(
                     "trialSecondsUsed" to 0L,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -683,12 +730,17 @@ class ZaraFirestoreRepository(
         } catch (e: Exception) {
             return Result.failure(e)
         }
+        val firestore = try {
+            requireDb()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
         val cleanNote = note.trim().take(100)
         repeat(8) {
             val code = (100000 + secureRandom.nextInt(900000)).toString()
             val path = "promoCodes/$code"
             try {
-                val docRef = db.collection("promoCodes").document(code)
+                val docRef = firestore.collection("promoCodes").document(code)
                 val existing = docRef.get().await()
                 if (!existing.exists()) {
                     docRef.set(
@@ -720,7 +772,7 @@ class ZaraFirestoreRepository(
         val path = "promoCodes/$code"
         return try {
             val adminUid = requireUserId()
-            db.collection("promoCodes").document(code).delete().await()
+            requireDb().collection("promoCodes").document(code).delete().await()
             syncActiveCodeHashesToPublicConfig(adminUid)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -732,15 +784,16 @@ class ZaraFirestoreRepository(
     }
 
     private suspend fun syncActiveCodeHashesToPublicConfig(adminUid: String) {
+        val firestore = db ?: return
         try {
-            val snap = db.collection("promoCodes").get().await()
+            val snap = firestore.collection("promoCodes").get().await()
             val hashes = snap.documents.mapNotNull { doc ->
                 val used = doc.getBoolean("used") == true
                 val code = doc.getString("code").orEmpty()
                 if (!used && code.length == 6) hashSixDigitPromoCode(code) else null
             }
             val hashesJson = serializeHashSet(hashes)
-            val pubRef = db.collection("publicConfig").document("main")
+            val pubRef = firestore.collection("publicConfig").document("main")
             val pubSnap = pubRef.get().await()
             if (pubSnap.exists()) {
                 pubRef.update(
@@ -763,6 +816,7 @@ class ZaraFirestoreRepository(
         val path = "appConfig/main"
         return try {
             val adminUid = requireUserId()
+            val firestore = requireDb()
             fun validateUrl(raw: String, label: String): String {
                 val c = raw.trim().take(320)
                 if (c.isNotEmpty() && !c.startsWith("https://") && !c.startsWith("http://")) {
@@ -777,7 +831,7 @@ class ZaraFirestoreRepository(
 
             // Preserve existing activeCodeHashesJson so saving settings never wipes active codes
             val existingHashes = try {
-                db.collection("publicConfig").document("main").get().await()
+                firestore.collection("publicConfig").document("main").get().await()
                     .getString("activeCodeHashesJson")
                     .orEmpty()
                     .ifBlank { config.activeCodeHashesJson }
@@ -819,7 +873,7 @@ class ZaraFirestoreRepository(
             )
 
             // 1. Write public non-secret config to publicConfig/main so ALL phones receive live updates
-            val pubRef = db.collection("publicConfig").document("main")
+            val pubRef = firestore.collection("publicConfig").document("main")
             val pubSnap = pubRef.get().await()
             if (pubSnap.exists()) {
                 pubRef.update(publicFields).await()
@@ -833,7 +887,7 @@ class ZaraFirestoreRepository(
                 "cloudElevenLabsVoiceId" to config.cloudElevenLabsVoiceId.trim().take(80),
                 "cloudFirebaseWebApiKey" to config.cloudFirebaseWebApiKey.trim().take(160)
             )
-            val appRef = db.collection("appConfig").document("main")
+            val appRef = firestore.collection("appConfig").document("main")
             val appSnap = appRef.get().await()
             if (appSnap.exists()) {
                 appRef.update(fullFields).await()

@@ -12,8 +12,7 @@ import com.example.data.CreatorSocialTracker
 import com.example.data.HindiVoiceController
 import com.example.data.LiveSocialNotificationEvent
 import com.example.data.ZaraPreferences
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
+import com.example.firebase.safeFirebaseAuth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -54,7 +53,7 @@ class ZaraNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
-        val authUser = Firebase.auth.currentUser ?: return
+        val authUser = safeFirebaseAuth()?.currentUser ?: return
         val pkg = sbn.packageName ?: return
         if (pkg == packageName || pkg == "android" || pkg == "com.android.systemui") return
 

@@ -814,11 +814,11 @@ fun ZaraAboutScreen(
             )
 
             Text(
-                text = "B r s t i",
+                text = "Brsti Ai",
                 fontFamily = PlusJakartaSansFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 34.sp,
-                letterSpacing = 6.sp,
+                fontSize = 32.sp,
+                letterSpacing = 3.sp,
                 color = palette.textPrimary
             )
 

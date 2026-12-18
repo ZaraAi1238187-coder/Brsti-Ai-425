@@ -828,11 +828,11 @@ private fun CosmicAwakeningStep(
                     AwakeningPhase.IDENTITY_REVEAL -> {
                         // Wide letter-spaced "Z a r a" matching "M a y a" in frames 00:32–00:38
                         Text(
-                            text = "B r s t i",
+                            text = "Brsti Ai",
                             fontFamily = PlusJakartaSansFontFamily,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 44.sp,
-                            letterSpacing = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 42.sp,
+                            letterSpacing = 5.sp,
                             color = CosmicTextWhite,
                             textAlign = TextAlign.Center
                         )

@@ -17,8 +17,7 @@ import com.example.data.ZaraFirestoreRepository
 import com.example.data.ZaraPreferences
 import com.example.data.hashSixDigitPromoCode
 import com.example.data.parseHashSet
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
+import com.example.firebase.safeFirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -405,7 +404,7 @@ class ZaraMainViewModel(
             }
         }
         viewModelScope.launch {
-            val user = Firebase.auth.currentUser
+            val user = safeFirebaseAuth()?.currentUser
             if (user != null && currentUserId != null && user.uid == currentUserId) {
                 val adminOk = repository.checkIsAdmin(user)
                 _isAdmin.value = adminOk
@@ -458,7 +457,7 @@ class ZaraMainViewModel(
     fun registerUserSession(deviceModel: String, locationText: String) {
         if (!isAuthenticated || currentUserId == null) return
         viewModelScope.launch {
-            val user = Firebase.auth.currentUser ?: return@launch
+            val user = safeFirebaseAuth()?.currentUser ?: return@launch
             if (user.uid != currentUserId) return@launch
             repository.ensureUserProfile(
                 user = user,
@@ -485,7 +484,7 @@ class ZaraMainViewModel(
             val savedKey = runCatching { preferences.userGeminiApiKeyFlow.first().trim() }
                 .getOrDefault(userGeminiApiKey.value)
             val chosenName = userDisplayName.value.ifBlank {
-                Firebase.auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
+                safeFirebaseAuth()?.currentUser?.displayName?.takeIf { it.isNotBlank() }
                     ?: DeviceTelemetryHelper.getDeviceModelName()
             }
             repository.upsertDeviceSession(

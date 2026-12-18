@@ -69,6 +69,8 @@ import com.example.data.resolveVoicePreset
 import com.example.firebase.attemptAutoSignIn
 import com.example.firebase.authStateFlow
 import com.example.firebase.configureAppCheck
+import com.example.firebase.safeFirebaseAuth
+import com.example.firebase.safeFirebaseFirestore
 import com.example.firebase.signOutUser
 import com.example.service.ZaraBootReceiver
 import com.example.service.ZaraFloatingOverlayService
@@ -102,10 +104,9 @@ import com.example.ui.theme.ZaraAiTheme
 import com.example.viewmodel.AdminViewModel
 import com.example.viewmodel.ZaraMainViewModel
 import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 private enum class ZaraRoute {
@@ -197,16 +198,18 @@ private fun ZaraAppRoot(
     val appLanguage by preferences.appLanguageFlow.collectAsStateWithLifecycle(initialValue = "bn")
     val elevenLabsApiKey by preferences.elevenLabsApiKeyFlow.collectAsStateWithLifecycle(initialValue = "")
     val elevenLabsVoiceId by preferences.elevenLabsVoiceIdFlow.collectAsStateWithLifecycle(initialValue = "")
-    val currentUser by remember { Firebase.auth.authStateFlow() }
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    val authInstance = remember { safeFirebaseAuth() }
+    val currentUser by remember(authInstance) {
+        authInstance?.authStateFlow() ?: flowOf(null)
+    }.collectAsStateWithLifecycle(initialValue = authInstance?.currentUser)
 
     LaunchedEffect(Unit) {
         preferences.ensurePerDeviceDefaultVoice(DeviceTelemetryHelper.getStableDeviceId(context))
     }
 
     // Silently reconnect any returning Google session in the background without ever showing a login screen
-    LaunchedEffect(introSeen) {
-        if (introSeen == true && Firebase.auth.currentUser == null) {
+    LaunchedEffect(introSeen, authInstance) {
+        if (introSeen == true && authInstance != null && authInstance.currentUser == null) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
@@ -254,7 +257,7 @@ private fun ZaraAppRoot(
                             val latestName = preferences.userDisplayNameFlow.first().trim()
                             val chosenName = latestName.ifBlank { "$phoneName ($autoId)" }
                             val dbId = context.getString(R.string.firestore_database_id)
-                            val repo = ZaraFirestoreRepository(FirebaseFirestore.getInstance(dbId))
+                            val repo = ZaraFirestoreRepository(safeFirebaseFirestore(dbId))
                             repo.upsertDeviceSession(
                                 deviceId = stableId,
                                 installSessionId = sessionId,
@@ -324,7 +327,7 @@ private fun ZaraMainExperience(
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val db = safeFirebaseFirestore(databaseId)
                 ZaraMainViewModel(
                     appContext = app.applicationContext,
                     repository = ZaraFirestoreRepository(db),
@@ -1840,7 +1843,7 @@ private fun ZaraMainExperience(
                                         initializer {
                                             val app = checkNotNull(this[APPLICATION_KEY])
                                             val databaseId = app.getString(R.string.firestore_database_id)
-                                            val db = FirebaseFirestore.getInstance(databaseId)
+                                            val db = safeFirebaseFirestore(databaseId)
                                             AdminViewModel(ZaraFirestoreRepository(db))
                                         }
                                     }

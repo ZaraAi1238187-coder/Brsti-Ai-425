@@ -129,7 +129,7 @@ import java.util.Date
 import java.util.Locale
 
 enum class ZaraHomeTab(val title: String) {
-    HOME("Brsti"),
+    HOME("Brsti Ai"),
     SCANNER("Scanner"),
     YAADEIN("Yaadein"),
     CHAT("Chat")
