@@ -260,12 +260,29 @@ fun SuperAdminCreatorStudioScreen(
         val trimmed = raw.trim()
         val htmlMatch = Regex("(?is)<!DOCTYPE\\s+html.*</html>|<html.*</html>").find(trimmed)
         if (htmlMatch != null) return htmlMatch.value.trim()
-        return trimmed
+        val stripped = trimmed
             .removePrefix("```html")
             .removePrefix("```HTML")
             .removePrefix("```")
             .removeSuffix("```")
             .trim()
+        return if (stripped.contains("<") && !stripped.contains("<html", ignoreCase = true)) {
+            """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+              <meta charset="UTF-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+              <title>Brsti Builder App</title>
+            </head>
+            <body style="margin:0;background:#0b1020;color:#fff;font-family:sans-serif;">
+            $stripped
+            </body>
+            </html>
+            """.trimIndent()
+        } else {
+            stripped
+        }
     }
 
     HighGraphicsBackdrop {
@@ -621,6 +638,15 @@ fun SuperAdminCreatorStudioScreen(
                                                     req
                                                 )
                                                 val cleanedHtml = cleanCodeFence(html)
+                                                if (cleanedHtml.length < 40 || !cleanedHtml.contains("<")) {
+                                                    throw IllegalStateException(
+                                                        when (lang) {
+                                                            "en" -> "App code came back incomplete. Please retry or check your Admin Gemini API Key."
+                                                            "hi" -> "ऐप कोड अधूरा आया। कृपया फिर से कोशिश करें या Admin Gemini API Key जांचें।"
+                                                            else -> "অ্যাপ কোড সম্পূর্ণ তৈরি হয়নি। দয়া করে আবার চেষ্টা করুন অথবা অ্যাডমিন Gemini API Key যাচাই করুন।"
+                                                        }
+                                                    )
+                                                }
                                                 generatedHtmlApp = cleanedHtml
                                                 generatedAppTitle = extractHtmlTitle(cleanedHtml, req)
                                                 Toast.makeText(
@@ -1019,6 +1045,7 @@ private fun StudioHtmlPreviewCard(
                 )
             }
             if (showAndroidApkProjectExport) {
+                var lastSavedZip by remember { mutableStateOf<String?>(null) }
                 Button(
                     onClick = {
                         val zipName = saveAndroidApkProjectZipToDownloads(
@@ -1026,6 +1053,7 @@ private fun StudioHtmlPreviewCard(
                             appTitle = appTitle,
                             htmlContent = html
                         )
+                        lastSavedZip = zipName
                         Toast.makeText(
                             context,
                             if (zipName != null) {
@@ -1047,6 +1075,16 @@ private fun StudioHtmlPreviewCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Export Android APK Project (.zip)", fontWeight = FontWeight.Bold)
                 }
+                Text(
+                    text = if (lastSavedZip != null) {
+                        "সেভ হয়েছে: Downloads/BrstiBuilder/$lastSavedZip — এই ZIP-এ অটো APK বিল্ড ও সরাসরি Release ডাউনলোডের GitHub Actions ফাইল যুক্ত আছে।"
+                    } else {
+                        "ফোনের ভেতরে সরাসরি APK কম্পাইল হয় না। Export (.zip) করে GitHub-এ আপলোড করলেই Actions থেকে সরাসরি ডাউনলোডযোগ্য .apk তৈরি হয়ে যাবে।"
+                    },
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
+                )
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1278,8 +1316,13 @@ private fun saveAndroidApkProjectZipToDownloads(
             addEntry(
                 ".github/workflows/build_apk.yml",
                 """
-                name: Build Android APK
-                on: [push, workflow_dispatch]
+                name: Build & Release Android APK
+                on:
+                  push:
+                    branches: [ main, master ]
+                  workflow_dispatch:
+                permissions:
+                  contents: write
                 jobs:
                   build:
                     runs-on: ubuntu-latest
@@ -1293,11 +1336,32 @@ private fun saveAndroidApkProjectZipToDownloads(
                         with:
                           gradle-version: 8.10.2
                       - name: Build Debug APK
-                        run: gradle assembleDebug
-                      - uses: actions/upload-artifact@v4
+                        run: gradle assembleDebug --no-daemon
+                      - name: Prepare APK Release File
+                        run: |
+                          mkdir -p dist
+                          cp app/build/outputs/apk/debug/app-debug.apk "dist/${safeSlug}-v1.0.${'$'}{{ github.run_number }}.apk"
+                      - name: Upload Actions Artifact
+                        uses: actions/upload-artifact@v4
                         with:
                           name: ${safeSlug}-apk
-                          path: app/build/outputs/apk/debug/*.apk
+                          path: dist/*.apk
+                      - name: Publish Direct Download APK Release
+                        env:
+                          GH_TOKEN: ${'$'}{{ secrets.GITHUB_TOKEN }}
+                        run: |
+                          TAG="v1.0.${'$'}{{ github.run_number }}"
+                          gh release create "${'$'}TAG" dist/*.apk --title "$escapedTitle ${'$'}TAG" --notes "Auto-built installable APK" --latest
+                """.trimIndent()
+            )
+
+            addEntry(
+                "README_APK.txt",
+                """
+                === $escapedTitle — Auto APK Build Guide ===
+                1. Unzip this file and upload all files inside it to a new GitHub repository.
+                2. Open the "Actions" tab in GitHub — the APK builds automatically in ~2-3 minutes.
+                3. Download the ready-to-install .apk directly from the "Releases" tab (or Actions Artifact)!
                 """.trimIndent()
             )
         }

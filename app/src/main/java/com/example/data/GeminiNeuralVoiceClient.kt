@@ -74,14 +74,14 @@ class GeminiNeuralVoiceClient(context: Context) {
     private fun resolvePrebuiltVoiceName(presetKey: String): String {
         val lower = presetKey.lowercase(Locale.ROOT)
         return when {
-            lower == "nanachan" -> "Aoede"
-            lower == "aanya" || "aria" in lower -> "Leda"
-            lower == "meera" || "bella" in lower -> "Kore"
-            lower == "kavya" || "charlotte" in lower -> "Despina"
-            lower == "riya" || "jessica" in lower -> "Erinome"
-            lower == "priya" || "rachel" in lower -> "Autonoe"
-            lower == "ananya" || "lily" in lower -> "Callirrhoe"
-            lower == "diya" || "alice" in lower -> "Laomedeia"
+            lower == "nanachan" -> "Leda"
+            lower == "aanya" || "aria" in lower -> "Sulafat"
+            lower == "meera" || "bella" in lower -> "Aoede"
+            lower == "kavya" || "charlotte" in lower -> "Vindemiatrix"
+            lower == "riya" || "jessica" in lower -> "Kore"
+            lower == "priya" || "rachel" in lower -> "Despina"
+            lower == "ananya" || "lily" in lower -> "Achernar"
+            lower == "diya" || "alice" in lower -> "Callirrhoe"
             "sarah" in lower -> "Sulafat"
             "laura" in lower || "grace" in lower -> "Vindemiatrix"
             "gigi" in lower || "elli" in lower || "mimi" in lower -> "Achernar"
@@ -116,18 +116,29 @@ class GeminiNeuralVoiceClient(context: Context) {
         girlfriendMode: Boolean,
         presetKey: String
     ): String {
-        val langRule = when (languageCode.lowercase(Locale.ROOT)) {
-            "bn" -> "Bengali (বাংলা)"
-            "en" -> "Indian English"
-            "hinglish" -> "natural Hinglish"
-            else -> "Hindi (हिंदी)"
+        val directive = when (languageCode.lowercase(Locale.ROOT)) {
+            "bn" -> if (girlfriendMode) {
+                "Say warmly, softly, and affectionately in a sweet young Bengali girl's voice"
+            } else {
+                "Say cheerfully, warmly, and naturally in a sweet young Bengali girl's voice"
+            }
+            "en" -> if (girlfriendMode) {
+                "Say warmly, softly, and affectionately in a sweet young female voice"
+            } else {
+                "Say cheerfully, warmly, and naturally in a sweet young female voice"
+            }
+            "hinglish" -> if (girlfriendMode) {
+                "Say warmly, softly, and affectionately in a sweet young Indian girl's voice"
+            } else {
+                "Say cheerfully, warmly, and naturally in a sweet young Indian girl's voice"
+            }
+            else -> if (girlfriendMode) {
+                "Say warmly, softly, and affectionately in a sweet young Hindi girl's voice"
+            } else {
+                "Say cheerfully, warmly, and naturally in a sweet young Hindi girl's voice"
+            }
         }
-        val tone = if (girlfriendMode) {
-            "sweet, cute, adorable, softly smiling, affectionate young female"
-        } else {
-            "cute, bright, sweet, gentle and cheerful young female"
-        }
-        return "Read aloud ONLY the exact text below in natural $langRule using a $tone voice with melodic cute cadence, without translating or adding extra words:\n$text"
+        return "$directive: $text"
     }
 
     suspend fun speakExpressive(
@@ -286,7 +297,7 @@ class GeminiNeuralVoiceClient(context: Context) {
         voiceName: String,
         inputText: String
     ): Pair<ByteArray, String>? {
-        val models = listOf(GEMINI_REST_TTS_MODEL, GEMINI_TTS_MODEL, "gemini-2.5-pro-preview-tts")
+        val models = listOf(GEMINI_REST_TTS_MODEL, "gemini-2.5-pro-preview-tts", GEMINI_TTS_MODEL)
         for (modelId in models) {
             try {
                 val encodedKey = URLEncoder.encode(apiKey, "UTF-8")

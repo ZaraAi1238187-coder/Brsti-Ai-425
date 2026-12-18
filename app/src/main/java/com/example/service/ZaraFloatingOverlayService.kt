@@ -611,8 +611,9 @@ class ZaraFloatingOverlayService : Service() {
         val containsWakeWord = wakeTokens.any { it in lower }
         val inFollowUpWindow = awaitingFollowUpCommand && System.currentTimeMillis() < followUpExpiresAtMs
         val guardianNoWakeWord = voiceGuardianEnabled && VoiceGuardianEngine.isProfileEnrolled(voiceGuardianProfile)
+        val directCompanionMode = !foregroundCharacterSleeping && wakeWordEnabled
 
-        if (!containsWakeWord && !inFollowUpWindow && !guardianNoWakeWord) {
+        if (!containsWakeWord && !inFollowUpWindow && !guardianNoWakeWord && !directCompanionMode) {
             scheduleWakeWordListen(450L)
             return
         }
@@ -620,7 +621,7 @@ class ZaraFloatingOverlayService : Service() {
         // Wake Zara immediately from Sleep Standby!
         ZaraLiveVoiceSync.notifyWakeWordCalled()
 
-        // Remove the wake word itself to extract the actual command/question
+        // Remove the wake word itself (if spoken) to extract the actual command/question
         var commandBody = rawSpoken
         wakeTokens.forEach { token ->
             commandBody = commandBody.replace(Regex("(?i)\\b${Regex.escape(token)}\\b"), "").trim()
@@ -628,21 +629,26 @@ class ZaraFloatingOverlayService : Service() {
         }
         commandBody = commandBody.trimStart(',', '.', '!', '?', ' ', '-', ':')
 
-        // User only called Brsti's name -> respond warmly & open 12-second follow-up window!
+        // User only called Brsti's name -> respond sweetly & keep 90-second direct chat window open!
         if (commandBody.length < 2) {
+            if (!containsWakeWord) {
+                scheduleWakeWordListen(450L)
+                return
+            }
             awaitingFollowUpCommand = true
-            followUpExpiresAtMs = System.currentTimeMillis() + 12_000L
+            followUpExpiresAtMs = System.currentTimeMillis() + 90_000L
             val wakeAck = when (languageCode) {
-                "bn" -> if (girlfriendMode) "হ্যাঁ জান, আমি জেগে আছি! বলো কী করব?" else "হ্যাঁ বলো, আমি বৃষ্টি শুনছি!"
-                "en" -> if (girlfriendMode) "Yes baby, I'm awake! Tell me!" else "Yes, I'm listening! How can I help?"
-                else -> if (girlfriendMode) "हाँ जान, मैं जाग गई हूँ! बोलो क्या करूँ?" else "हाँ बोलो, मैं बृष्टि सुन रही हूँ!"
+                "bn" -> if (girlfriendMode) "হ্যাঁ সোনা, আমি তোমার পাশেই আছি! বলো কী কথা বলবে?" else "হ্যাঁ, আমি আছি তো! বলো, কী বলবে?"
+                "en" -> if (girlfriendMode) "Yes love, I'm right here with you! Tell me!" else "Hey, I'm right here listening! What's up?"
+                else -> if (girlfriendMode) "हाँ जान, मैं तुम्हारे पास ही हूँ! बोलो क्या बात है?" else "हाँ, मैं सुन रही हूँ! बोलो क्या कहना है?"
             }
             voiceController?.speakHindi(wakeAck)
             scheduleWakeWordListen(1400L)
             return
         }
 
-        awaitingFollowUpCommand = false
+        awaitingFollowUpCommand = true
+        followUpExpiresAtMs = System.currentTimeMillis() + 90_000L
         isProcessingCommand = true
 
         // 1. Instant 100% Offline-capable Full Mobile Control command ALWAYS executes regardless of trial expiry!
