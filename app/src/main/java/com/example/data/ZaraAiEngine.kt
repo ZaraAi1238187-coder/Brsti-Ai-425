@@ -416,7 +416,8 @@ class ZaraAiEngine {
             systemInstruction: String = "",
             history: List<Pair<String, String>> = emptyList(),
             connectTimeoutMs: Int = 15_000,
-            readTimeoutMs: Int = 35_000
+            readTimeoutMs: Int = 35_000,
+            maxOutputTokens: Int = 4096
         ): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val cleanedKey = extractCleanGeminiApiKey(apiKey)
             require(cleanedKey.length >= 16) { "Valid Gemini API Key is required" }
@@ -442,7 +443,12 @@ class ZaraAiEngine {
                         .put("role", "user")
                         .put("parts", org.json.JSONArray().put(org.json.JSONObject().put("text", finalPrompt)))
                 )
-                val bodyJson = org.json.JSONObject().put("contents", contentsArray)
+                val bodyJson = org.json.JSONObject()
+                    .put("contents", contentsArray)
+                    .put(
+                        "generationConfig",
+                        org.json.JSONObject().put("maxOutputTokens", maxOutputTokens)
+                    )
                 if (includeSystemField && systemInstruction.isNotBlank()) {
                     bodyJson.put(
                         "system_instruction",

@@ -828,6 +828,7 @@ class ZaraFirestoreRepository(
             val cleanWebsite = validateUrl(config.premiumWebsiteUrl, "वेबसाइट लिंक")
             val cleanTelegram = validateUrl(config.telegramUrl, "Telegram लिंक")
             val cleanWhatsapp = validateUrl(config.whatsappUrl, "WhatsApp लिंक")
+            val cleanUpdateUrl = validateUrl(config.updateDownloadUrl, "আপডেট ডাউনলোড লিংক")
 
             // Preserve existing activeCodeHashesJson so saving settings never wipes active codes
             val existingHashes = try {
@@ -868,6 +869,10 @@ class ZaraFirestoreRepository(
                 "remoteCommandId" to config.remoteCommandId.trim().take(80),
                 "liveBroadcastText" to config.liveBroadcastText.trim().take(400),
                 "liveBroadcastId" to config.liveBroadcastId.trim().take(80),
+                "forceUpdateEnabled" to config.forceUpdateEnabled,
+                "requiredAppVersionCode" to config.requiredAppVersionCode.coerceIn(1L, 9999L),
+                "updateDownloadUrl" to cleanUpdateUrl,
+                "updateRequiredMessage" to config.updateRequiredMessage.trim().take(350),
                 "updatedByUid" to adminUid,
                 "updatedAt" to FieldValue.serverTimestamp()
             )

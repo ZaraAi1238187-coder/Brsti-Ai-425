@@ -66,6 +66,10 @@
         "premiumWebsiteUrl": { "type": "string", "description": "External website URL where non-admin users purchase 6-digit premium codes." },
         "freeTrialMinutes": { "type": "integer", "description": "Free trial duration in minutes (e.g. 10, 15, or 20)." },
         "announcementHindi": { "type": "string", "description": "Optional Hindi announcement shown to users." },
+        "forceUpdateEnabled": { "type": "boolean", "description": "Whether older app versions are blocked until updated." },
+        "requiredAppVersionCode": { "type": "integer", "description": "Minimum app versionCode allowed to run." },
+        "updateDownloadUrl": { "type": "string", "description": "Download link for the latest APK or update page." },
+        "updateRequiredMessage": { "type": "string", "description": "Custom force update message displayed to users." },
         "updatedByUid": { "type": "string", "description": "UID of the admin who last updated this configuration." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of config creation (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last config update (FieldValue.serverTimestamp())." }

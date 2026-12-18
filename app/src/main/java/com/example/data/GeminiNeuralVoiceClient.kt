@@ -123,11 +123,11 @@ class GeminiNeuralVoiceClient(context: Context) {
             else -> "Hindi (हिंदी)"
         }
         val tone = if (girlfriendMode) {
-            "warm, softly smiling, affectionate young female"
+            "sweet, cute, adorable, softly smiling, affectionate young female"
         } else {
-            "sweet, soft, cheerful young female"
+            "cute, bright, sweet, gentle and cheerful young female"
         }
-        return "Read aloud ONLY the exact text below in $langRule with a $tone voice, without translating or adding extra words:\n$text"
+        return "Read aloud ONLY the exact text below in natural $langRule using a $tone voice with melodic cute cadence, without translating or adding extra words:\n$text"
     }
 
     suspend fun speakExpressive(
@@ -286,7 +286,7 @@ class GeminiNeuralVoiceClient(context: Context) {
         voiceName: String,
         inputText: String
     ): Pair<ByteArray, String>? {
-        val models = listOf(GEMINI_REST_TTS_MODEL, GEMINI_TTS_MODEL)
+        val models = listOf(GEMINI_REST_TTS_MODEL, GEMINI_TTS_MODEL, "gemini-2.5-pro-preview-tts")
         for (modelId in models) {
             try {
                 val encodedKey = URLEncoder.encode(apiKey, "UTF-8")

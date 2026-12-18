@@ -231,7 +231,7 @@ object VoiceGuardianEngine {
         for (profile in profiles) {
             val cosSim = cosineSimilarity(profile.centroid, liveCentroid)
             val pitchDiffRatio = abs(profile.pitchHz - livePitch) / maxOf(profile.pitchHz, 85.0)
-            val pitchPenalty = (pitchDiffRatio * 0.14).coerceIn(0.0, 0.22)
+            val pitchPenalty = (pitchDiffRatio * 0.42).coerceIn(0.0, 0.36)
             val combined = (cosSim - pitchPenalty).toFloat().coerceIn(0f, 1f)
             if (combined > bestScore) {
                 bestScore = combined
@@ -239,11 +239,11 @@ object VoiceGuardianEngine {
             }
         }
 
-        // Stronger 3m–5m–10m far-field tuned thresholds so saved voices stay responsive from across the room
+        // Strict speaker lock thresholds so unfamiliar voices are reliably rejected across the room
         val threshold = when (sensitivity.lowercase()) {
-            "strict" -> 0.77f
-            "easy" -> 0.60f
-            else -> 0.67f
+            "strict" -> 0.85f
+            "easy" -> 0.74f
+            else -> 0.80f
         }
 
         if (bestMatch != null && bestScore >= threshold) {
@@ -255,7 +255,7 @@ object VoiceGuardianEngine {
         } else {
             VoiceVerifyResult.Rejected(
                 similarity = bestScore,
-                reason = "Voice Guardian: अनजान आवाज़ ब्लॉक (${(bestScore * 100).toInt()}%) — केवल सेव लोग बात कर सकते हैं।"
+                reason = "Voice Guardian: অচেনা কণ্ঠস্বর ব্লক (${(bestScore * 100).toInt()}%) — শুধুমাত্র সেভ করা কণ্ঠই কথা বলতে পারবে।"
             )
         }
     }
@@ -421,7 +421,7 @@ object VoiceGuardianEngine {
             idx += FRAME_STEP
         }
 
-        if (frameVectors.size < 4) return null
+        if (frameVectors.size < 6) return null
 
         val centroid = DoubleArray(FEATURE_DIM)
         for (v in frameVectors) {

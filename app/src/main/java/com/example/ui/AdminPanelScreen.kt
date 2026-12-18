@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -240,28 +241,6 @@ fun AdminPanelScreen(
             }
 
             val hasCloudAdminAuth = remember { com.example.firebase.safeFirebaseAuth()?.currentUser != null }
-            if (!hasCloudAdminAuth) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = SolarAmber.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = when (adminLanguage.lowercase()) {
-                            "en" -> "Local Admin Mode: Studio, Voice & Social API tools work. Sign in with Admin Google on a Firebase-configured APK to manage live cloud users & website sync."
-                            "hi" -> "लोकल एडमिन मोड: स्टूडियो, वॉइस और लोकल कंट्रोल काम करेंगे। लाइव क्लाउड यूज़र व वेबसाइट सिंक के लिए Firebase वाले APK में Google Sign-In करें।"
-                            else -> "লোকাল অ্যাডমিন মোড চালু: Creator Studio, ভয়েস ও লোকাল কন্ট্রোল কাজ করবে। লাইভ ক্লাউড ইউজার ও ওয়েবসাইট সিঙ্কের জন্য google-services.json সহ বিল্ডে Google Sign-In করুন।"
-                        },
-                        color = SolarAmber,
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
-                }
-            }
 
             // 4 Scrollable Super Admin Tabs
             ScrollableTabRow(
@@ -309,6 +288,8 @@ fun AdminPanelScreen(
             when (selectedTab) {
                 0 -> AdminUsersTab(
                     ui = ui,
+                    adminLanguage = adminLanguage,
+                    hasCloudAdminAuth = hasCloudAdminAuth,
                     usersState = usersState,
                     onGiftPremium = viewModel::giftUserPremium,
                     onToggleBanned = viewModel::toggleUserBanned,
@@ -354,6 +335,8 @@ fun AdminPanelScreen(
 @Composable
 private fun AdminUsersTab(
     ui: ZaraUiStrings,
+    adminLanguage: String,
+    hasCloudAdminAuth: Boolean,
     usersState: UiState<List<UserProfile>>,
     onGiftPremium: (UserProfile, Boolean, Int) -> Unit,
     onToggleBanned: (UserProfile) -> Unit,
@@ -448,15 +431,58 @@ private fun AdminUsersTab(
                     )
                 }
 
-                items(filtered, key = { it.userId.ifBlank { it.id } }) { user ->
-                    AdminUserCard(
-                        ui = ui,
-                        user = user,
-                        onGiftPremium = { active, days -> onGiftPremium(user, active, days) },
-                        onToggleBanned = { onToggleBanned(user) },
-                        onResetTrial = { onResetTrial(user) },
-                        onDeleteUser = { onDeleteUser(user) }
-                    )
+                if (filtered.isEmpty()) {
+                    item(key = "empty_users_hint") {
+                        GlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            borderColors = listOf(NeonCyan.copy(alpha = 0.55f), ElectricViolet.copy(alpha = 0.55f))
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = when (adminLanguage.lowercase()) {
+                                        "en" -> if (!hasCloudAdminAuth) "Cloud User List Sync Info" else "No Active Users Yet"
+                                        "hi" -> if (!hasCloudAdminAuth) "क्लाउड यूज़र सिंक जानकारी" else "अभी कोई यूज़र नहीं मिला"
+                                        else -> if (!hasCloudAdminAuth) "লাইভ ক্লাউড ইউজার সিঙ্ক তথ্য" else "এখনো কোনো ইউজার পাওয়া যায়নি"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = NeonCyan
+                                )
+                                Text(
+                                    text = when (adminLanguage.lowercase()) {
+                                        "en" -> if (!hasCloudAdminAuth) {
+                                            "To view live cloud users from all phones, build the APK with Firebase google-services.json and verify with Admin Google Sign-In."
+                                        } else {
+                                            "Registered devices and signed-in accounts will appear here automatically."
+                                        }
+                                        "hi" -> if (!hasCloudAdminAuth) {
+                                            "सभी फ़ोन के लाइव यूज़र देखने के लिए google-services.json वाले APK में Admin Google Sign-In से लॉगिन करें।"
+                                        } else {
+                                            "नए यूज़र और डिवाइस यहाँ अपने-आप दिखेंगे।"
+                                        }
+                                        else -> if (!hasCloudAdminAuth) {
+                                            "সব ফোনের লাইভ ইউজার তালিকা দেখতে google-services.json সহ বিল্ডে Admin Google Sign-In দিয়ে লগইন করুন।"
+                                        } else {
+                                            "অ্যাপ ব্যবহার করা নতুন ইউজার ও ডিভাইস এখানে সাথে সাথে দেখা যাবে।"
+                                        }
+                                    },
+                                    color = TextSecondary,
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(filtered, key = { it.userId.ifBlank { it.id } }) { user ->
+                        AdminUserCard(
+                            ui = ui,
+                            user = user,
+                            onGiftPremium = { active, days -> onGiftPremium(user, active, days) },
+                            onToggleBanned = { onToggleBanned(user) },
+                            onResetTrial = { onResetTrial(user) },
+                            onDeleteUser = { onDeleteUser(user) }
+                        )
+                    }
                 }
             }
         }
@@ -953,6 +979,10 @@ private fun AdminControlApiTab(
     var announcement by remember(appConfig.announcementHindi) { mutableStateOf(appConfig.announcementHindi) }
     var liveBroadcastText by remember(appConfig.liveBroadcastText) { mutableStateOf(appConfig.liveBroadcastText) }
     var remoteCommand by remember(appConfig.remoteCommand) { mutableStateOf(appConfig.remoteCommand) }
+    var forceUpdateEnabled by remember(appConfig.forceUpdateEnabled) { mutableStateOf(appConfig.forceUpdateEnabled) }
+    var requiredVersionText by remember(appConfig.requiredAppVersionCode) { mutableStateOf(appConfig.requiredAppVersionCode.toString()) }
+    var updateDownloadUrl by remember(appConfig.updateDownloadUrl) { mutableStateOf(appConfig.updateDownloadUrl) }
+    var updateRequiredMessage by remember(appConfig.updateRequiredMessage) { mutableStateOf(appConfig.updateRequiredMessage) }
     var adminReaderCloudEnabled by remember(appConfig.adminNotificationReaderEnabled, notificationReaderEnabled) {
         mutableStateOf(appConfig.adminNotificationReaderEnabled && notificationReaderEnabled)
     }
@@ -1048,6 +1078,121 @@ private fun AdminControlApiTab(
                     maxLines = 3,
                     colors = adminFieldColors(),
                     modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        // 1b. FORCE APP UPDATE & DOWNLOAD LINK MANAGER (Old Version Blocker)
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            borderColors = if (forceUpdateEnabled) listOf(NeonCyan, SolarAmber) else listOf(ObsidianBorder, ObsidianBorder)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SystemUpdate,
+                            contentDescription = null,
+                            tint = if (forceUpdateEnabled) NeonCyan else TextSecondary
+                        )
+                        Column {
+                            Text(
+                                text = "অ্যাপ আপডেট ও ডাউনলোড লিংক (Force Update)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = if (forceUpdateEnabled) {
+                                    "পুরনো ভার্সন বন্ধ — ইউজারকে নতুন ভার্সন ডাউনলোড করতে হবে"
+                                } else {
+                                    "চালু করলে পুরনো ভার্সনের অ্যাপ থেমে যাবে এবং আপডেট চাইবে"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (forceUpdateEnabled) NeonCyan else TextSecondary
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = forceUpdateEnabled,
+                        onCheckedChange = { forceUpdateEnabled = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = ObsidianDeep,
+                            checkedTrackColor = NeonCyan
+                        ),
+                        modifier = Modifier.testTag("admin_force_update_switch")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(1L, 2L, 3L, 4L, 5L).forEach { ver ->
+                        val selected = requiredVersionText.toLongOrNull() == ver
+                        FilterChip(
+                            selected = selected,
+                            onClick = { requiredVersionText = ver.toString() },
+                            label = { Text("v$ver", fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = NeonCyan,
+                                selectedLabelColor = ObsidianDeep
+                            )
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = requiredVersionText,
+                    onValueChange = { requiredVersionText = it.filter { ch -> ch.isDigit() }.take(4) },
+                    label = { Text("সর্বনিম্ন ভার্সন কোড (Required Version Code)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = adminFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_required_version_input")
+                )
+
+                OutlinedTextField(
+                    value = updateDownloadUrl,
+                    onValueChange = { updateDownloadUrl = it.take(320) },
+                    label = { Text("নতুন ভার্সন ডাউনলোড লিংক (APK / Website URL)") },
+                    trailingIcon = {
+                        if (updateDownloadUrl.isNotBlank()) {
+                            IconButton(
+                                onClick = { updateDownloadUrl = "" },
+                                modifier = Modifier.testTag("admin_clear_update_url_button")
+                            ) {
+                                Icon(Icons.Default.Clear, contentDescription = "Delete update URL", tint = CrimsonAlert)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    colors = adminFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_update_download_url_input")
+                )
+
+                OutlinedTextField(
+                    value = updateRequiredMessage,
+                    onValueChange = { updateRequiredMessage = it.take(350) },
+                    label = { Text("আপডেট নোটিশ মেসেজ (ইউজার স্ক্রিন ও ভয়েস)") },
+                    maxLines = 3,
+                    colors = adminFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_update_message_input")
                 )
             }
         }
@@ -1822,10 +1967,15 @@ private fun AdminControlApiTab(
                 } else {
                     appConfig.remoteCommandId
                 }
+                val reqVer = requiredVersionText.toLongOrNull()?.coerceIn(1L, 9999L) ?: 1L
                 onSaveFullConfig(
                     appConfig.copy(
                         serverShutdown = serverShutdown,
                         serverShutdownMessage = shutdownMessage.trim(),
+                        forceUpdateEnabled = forceUpdateEnabled,
+                        requiredAppVersionCode = reqVer,
+                        updateDownloadUrl = updateDownloadUrl.trim(),
+                        updateRequiredMessage = updateRequiredMessage.trim(),
                         premiumWebsiteUrl = websiteUrl.trim(),
                         websiteConnected = websiteConnected,
                         limitPopupTitle = limitPopupTitle.trim().ifBlank { "Today's free minutes are used up" },

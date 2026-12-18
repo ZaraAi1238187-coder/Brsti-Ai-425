@@ -6,6 +6,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.AppConfig
 import com.example.data.ChatMessage
 import com.example.data.DeviceSession
@@ -48,6 +49,9 @@ data class AccessStatus(
     val isBanned: Boolean = false,
     val isServerShutdown: Boolean = false,
     val serverShutdownMessage: String = "",
+    val isUpdateRequired: Boolean = false,
+    val updateDownloadUrl: String = "",
+    val updateRequiredMessage: String = "",
     val trialTotalSeconds: Long = 600L,
     val trialSecondsUsed: Long = 0L,
     val remainingSeconds: Long = 600L,
@@ -79,6 +83,16 @@ class ZaraMainViewModel(
 
     fun grantLocalAdminAccess() {
         _localAdminUnlocked.value = true
+        viewModelScope.launch {
+            preferences.setLocalAdminVerified(true)
+        }
+    }
+
+    fun clearLocalAdminAccess() {
+        _localAdminUnlocked.value = false
+        viewModelScope.launch {
+            preferences.setLocalAdminVerified(false)
+        }
     }
 
     val deviceSessionState: StateFlow<DeviceSession?> = repository.observeDeviceSession(stableDeviceId)
@@ -370,7 +384,10 @@ class ZaraMainViewModel(
             localPro
         val banned = (profile?.banned == true || deviceSession?.banned == true) && !admin
         val shutdown = config.serverShutdown && !admin
-        val expired = !admin && !premium && !banned && !shutdown && (!isAuthenticated || profile != null) && remaining <= 0L
+        val needsUpdate = config.forceUpdateEnabled && !admin &&
+            (BuildConfig.VERSION_CODE.toLong() < config.requiredAppVersionCode)
+        val expired = !admin && !premium && !banned && !shutdown && !needsUpdate &&
+            (!isAuthenticated || profile != null) && remaining <= 0L
 
         AccessStatus(
             isAdmin = admin,
@@ -378,6 +395,9 @@ class ZaraMainViewModel(
             isBanned = banned,
             isServerShutdown = shutdown,
             serverShutdownMessage = config.serverShutdownMessage,
+            isUpdateRequired = needsUpdate,
+            updateDownloadUrl = config.updateDownloadUrl.ifBlank { config.premiumWebsiteUrl },
+            updateRequiredMessage = config.updateRequiredMessage,
             trialTotalSeconds = totalSeconds,
             trialSecondsUsed = used,
             remainingSeconds = remaining,

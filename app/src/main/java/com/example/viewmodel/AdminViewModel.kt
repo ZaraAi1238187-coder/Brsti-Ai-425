@@ -39,10 +39,8 @@ class AdminViewModel(
         repository.observeAllUsers().catch { emit(emptyList()) },
         repository.observeAllDeviceSessions().catch { emit(emptyList()) }
     ) { googleUsers, deviceSessions ->
-        // Show all active/banned Gemini-Key devices + Google accounts sorted by most recent live activity!
-        val deviceProfiles = deviceSessions
-            .filter { it.hasGeminiKey || it.banned }
-            .map { it.toUserProfile() }
+        // Show all registered devices + Google accounts sorted by most recent live activity!
+        val deviceProfiles = deviceSessions.map { it.toUserProfile() }
         val combined = (deviceProfiles + googleUsers)
             .sortedByDescending { it.lastActiveAt?.toDate()?.time ?: it.updatedAt?.toDate()?.time ?: 0L }
         UiState.Success(combined) as UiState<List<UserProfile>>

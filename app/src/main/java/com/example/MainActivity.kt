@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,6 +80,7 @@ import com.example.ui.BannedAccountScreen
 import com.example.ui.DailyLimitReachedPopup
 import com.example.ui.FeatureLockedScreen
 import com.example.ui.FirstLaunchIntroScreen
+import com.example.ui.ForceUpdateScreen
 import com.example.ui.HighGraphicsBackdrop
 import com.example.ui.RgbEdgeLightingOverlay
 import com.example.ui.SecretAdminGateScreen
@@ -435,6 +437,8 @@ private fun ZaraMainExperience(
     var voiceInputError by remember { mutableStateOf<String?>(null) }
     var showLimitPopup by remember { mutableStateOf(false) }
     var autoListenRetryTick by remember { mutableIntStateOf(0) }
+    var guardianVerifiedUntilMs by remember { mutableLongStateOf(0L) }
+    var updateWarnSpokenForVersion by remember { mutableStateOf(false) }
     var greetedOnLaunch by remember { mutableStateOf(false) }
     var autoRequestedMic by remember { mutableStateOf(false) }
     var autoRequestedLocation by remember { mutableStateOf(false) }
@@ -548,8 +552,29 @@ private fun ZaraMainExperience(
         ZaraFloatingOverlayService.setForegroundCharacterSleeping(!voiceFeatureActive)
     }
 
+    // Enforce Force App Update immediately across voice, mic, background wake-word, and UI
+    LaunchedEffect(accessStatus.isUpdateRequired) {
+        ZaraFloatingOverlayService.setForceUpdateBlocked(accessStatus.isUpdateRequired)
+        if (accessStatus.isUpdateRequired) {
+            speechInputController.stopListening()
+            if (!updateWarnSpokenForVersion) {
+                updateWarnSpokenForVersion = true
+                val updateWarn = accessStatus.updateRequiredMessage.ifBlank {
+                    when (appLanguage.lowercase()) {
+                        "en" -> "A new version of Brsti Ai is required. Please tap Download to update."
+                        "hi" -> "Brsti Ai का नया वर्ज़न आ गया है। कृपया नया वर्ज़न डाउनलोड करें।"
+                        else -> "বৃষ্টি এআই-এর নতুন ভার্সন এসেছে। পুরনো ভার্সনটি বন্ধ করা হয়েছে, অনুগ্রহ করে নতুন ভার্সন ডাউনলোড করুন।"
+                    }
+                }
+                voiceController.speakHindi(updateWarn)
+            }
+        } else {
+            updateWarnSpokenForVersion = false
+        }
+    }
+
     // Self-Healing Hands-Free Instant Talking on Home Open:
-    // As soon as Mic permission is granted & Zara is unmuted, auto-listen continuously without requiring a mic tap!
+    // As soon as Mic permission is granted & Brsti is unmuted, auto-listen continuously — strictly gated by Voice Guardian when enabled!
     // Tapping Mute (voiceFeatureActive = false) immediately stops listening & pauses daily limit timer.
     LaunchedEffect(
         currentRoute,
@@ -558,9 +583,12 @@ private fun ZaraMainExperience(
         isListening,
         isSpeaking,
         isGenerating,
-        accessStatus.isTrialExpired,
         accessStatus.isServerShutdown,
+        accessStatus.isUpdateRequired,
         accessStatus.isBanned,
+        voiceGuardianEnabled,
+        voiceGuardianProfile,
+        voiceGuardianSensitivity,
         autoListenRetryTick
     ) {
         if (
@@ -570,8 +598,8 @@ private fun ZaraMainExperience(
             !isListening &&
             !isSpeaking &&
             !isGenerating &&
-            !accessStatus.isTrialExpired &&
             !accessStatus.isServerShutdown &&
+            !accessStatus.isUpdateRequired &&
             !accessStatus.isBanned
         ) {
             delay(350L)
@@ -580,13 +608,42 @@ private fun ZaraMainExperience(
                 voiceFeatureActive &&
                 !voiceController.isSpeaking.value &&
                 !speechInputController.isListening.value &&
-                !isGenerating
+                !isGenerating &&
+                !accessStatus.isUpdateRequired
             ) {
+                val guardianActive = voiceGuardianEnabled && VoiceGuardianEngine.isProfileEnrolled(voiceGuardianProfile)
+                if (guardianActive && System.currentTimeMillis() > guardianVerifiedUntilMs) {
+                    val check = VoiceGuardianEngine.verifyLiveSpeaker(
+                        context = context,
+                        enrolledJson = voiceGuardianProfile,
+                        sensitivity = voiceGuardianSensitivity,
+                        durationMs = 1350L
+                    )
+                    when (check) {
+                        is VoiceVerifyResult.Verified -> {
+                            guardianVerifiedUntilMs = System.currentTimeMillis() + 9_000L
+                            voiceInputError = null
+                        }
+                        is VoiceVerifyResult.Rejected -> {
+                            voiceInputError = check.reason
+                            delay(950L)
+                            autoListenRetryTick++
+                            return@LaunchedEffect
+                        }
+                        is VoiceVerifyResult.AmbientNoiseIgnored,
+                        is VoiceVerifyResult.Error -> {
+                            delay(600L)
+                            autoListenRetryTick++
+                            return@LaunchedEffect
+                        }
+                    }
+                }
+
                 speechInputController.startListening(
                     languageCode = appLanguage,
                     onResult = { spokenText ->
                         if (spokenText.isNotBlank()) {
-                            // Forward to command/AI pipeline directly
+                            // 1. Unlimited device control executes first regardless of daily chat trial expiry!
                             val cmdResult = ZaraDeviceCommandHelper.tryExecuteDeviceCommand(
                                 context = context,
                                 rawText = spokenText,
@@ -597,6 +654,8 @@ private fun ZaraMainExperience(
                             if (cmdResult.handled) {
                                 mainViewModel.recordDeviceCommandExchange(spokenText, cmdResult.replyText)
                                 if (autoSpeakHindi) voiceController.speakHindi(cmdResult.replyText)
+                            } else if (accessStatus.isTrialExpired) {
+                                showLimitPopup = true
                             } else {
                                 mainViewModel.sendMessage(
                                     rawPrompt = spokenText,
@@ -928,6 +987,7 @@ private fun ZaraMainExperience(
     fun handleSignOut() {
         voiceController.stopSpeaking()
         speechInputController.stopListening()
+        mainViewModel.clearLocalAdminAccess()
         signOutUser(credentialManager, scope)
         currentRoute = ZaraRoute.HOME_SHELL
     }
@@ -938,14 +998,11 @@ private fun ZaraMainExperience(
     }
 
     fun handleUserCommandOrAi(rawText: String) {
-        if (accessStatus.isTrialExpired) {
-            showLimitPopup = true
-            return
-        }
+        if (accessStatus.isUpdateRequired) return
         voiceInputError = null
         voiceController.stopSpeaking()
 
-        // First check real Android device commands (Flashlight, Open Installed App, Home Screen, Lock Settings)
+        // 1. Unlimited device commands ALWAYS run immediately regardless of daily trial expiry
         val cmdResult = ZaraDeviceCommandHelper.tryExecuteDeviceCommand(
             context = context,
             rawText = rawText,
@@ -962,6 +1019,11 @@ private fun ZaraMainExperience(
             return
         }
 
+        if (accessStatus.isTrialExpired) {
+            showLimitPopup = true
+            return
+        }
+
         mainViewModel.sendMessage(
             rawPrompt = rawText,
             languageCode = appLanguage,
@@ -974,10 +1036,7 @@ private fun ZaraMainExperience(
     }
 
     fun startVoiceInteractionWithGuardian() {
-        if (accessStatus.isTrialExpired) {
-            showLimitPopup = true
-            return
-        }
+        if (accessStatus.isUpdateRequired) return
         if (isListening) {
             speechInputController.stopListening()
             return
@@ -1001,6 +1060,7 @@ private fun ZaraMainExperience(
                 )
                 when (check) {
                     is VoiceVerifyResult.Verified -> {
+                        guardianVerifiedUntilMs = System.currentTimeMillis() + 10_000L
                         Toast.makeText(
                             context,
                             "Welcome ${check.speakerName} (#${check.slot})!",
@@ -1040,6 +1100,17 @@ private fun ZaraMainExperience(
 
     Box(modifier = Modifier.fillMaxSize()) {
         when {
+            accessStatus.isUpdateRequired &&
+                currentRoute != ZaraRoute.SECRET_ADMIN_GATE &&
+                currentRoute != ZaraRoute.ADMIN_PANEL -> {
+                ForceUpdateScreen(
+                    message = accessStatus.updateRequiredMessage,
+                    downloadUrl = accessStatus.updateDownloadUrl,
+                    uiLanguage = uiLanguage,
+                    onSecretAdminTriggered = ::openSecretAdminFlow
+                )
+            }
+
             accessStatus.isServerShutdown &&
                 currentRoute != ZaraRoute.SECRET_ADMIN_GATE &&
                 currentRoute != ZaraRoute.ADMIN_PANEL -> {

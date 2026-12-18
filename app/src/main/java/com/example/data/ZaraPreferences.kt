@@ -65,6 +65,7 @@ class ZaraPreferences(context: Context) {
         val SOCIAL_STATS_CACHE_JSON = stringPreferencesKey("social_stats_cache_json_v1")
         val LAST_REMOTE_COMMAND_ID = stringPreferencesKey("last_remote_command_id_v1")
         val LAST_BROADCAST_ID = stringPreferencesKey("last_broadcast_id_v1")
+        val LOCAL_ADMIN_VERIFIED = booleanPreferencesKey("local_admin_verified_v1")
     }
 
     private val onboardingMarkerFile: File
@@ -210,6 +211,9 @@ class ZaraPreferences(context: Context) {
 
     val verifiedAdminUidFlow: Flow<String> = appContext.zaraDataStore.data
         .map { prefs -> prefs[Keys.VERIFIED_ADMIN_UID].orEmpty().trim() }
+
+    val localAdminVerifiedFlow: Flow<Boolean> = appContext.zaraDataStore.data
+        .map { prefs -> prefs[Keys.LOCAL_ADMIN_VERIFIED] ?: false }
 
     val adminStudioApiKeyFlow: Flow<String> = appContext.zaraDataStore.data
         .map { prefs -> prefs[Keys.ADMIN_STUDIO_API_KEY].orEmpty().trim() }
@@ -479,6 +483,12 @@ class ZaraPreferences(context: Context) {
             } else {
                 prefs.remove(Keys.VERIFIED_ADMIN_UID)
             }
+        }
+    }
+
+    suspend fun setLocalAdminVerified(verified: Boolean) {
+        appContext.zaraDataStore.edit { prefs ->
+            prefs[Keys.LOCAL_ADMIN_VERIFIED] = verified
         }
     }
 

@@ -49,66 +49,66 @@ val ZARA_VOICE_PRESETS: List<ZaraVoicePreset> = listOf(
     ZaraVoicePreset(
         key = "nanachan",
         displayName = "Brsti Velvet - Cute Romantic",
-        subtitle = "Soft, silky, melodic real female voice (Default)",
+        subtitle = "Soft, sweet, cute melodic young female voice (Default)",
         elevenLabsSearchName = "nanachan",
-        ttsPitch = 1.12f,
-        ttsRate = 0.90f
+        ttsPitch = 1.18f,
+        ttsRate = 0.94f
     ),
     ZaraVoicePreset(
         key = "aanya",
         displayName = "Aanya (Aria) - Sweet & Soft",
         subtitle = "Warm gentle breathy cute girl voice",
         elevenLabsSearchName = "aria",
-        ttsPitch = 1.07f,
-        ttsRate = 0.87f
+        ttsPitch = 1.14f,
+        ttsRate = 0.91f
     ),
     ZaraVoicePreset(
         key = "meera",
         displayName = "Meera (Bella) - Playful Cute",
         subtitle = "Light, sweet & cheerful young female tone",
         elevenLabsSearchName = "bella",
-        ttsPitch = 1.20f,
-        ttsRate = 0.96f
+        ttsPitch = 1.22f,
+        ttsRate = 0.98f
     ),
     ZaraVoicePreset(
         key = "kavya",
         displayName = "Kavya (Charlotte) - Calm & Caring",
         subtitle = "Soothing soft romantic companion female voice",
         elevenLabsSearchName = "charlotte",
-        ttsPitch = 1.04f,
-        ttsRate = 0.85f
+        ttsPitch = 1.12f,
+        ttsRate = 0.89f
     ),
     ZaraVoicePreset(
         key = "riya",
         displayName = "Riya (Jessica) - Expressive Bestie",
         subtitle = "Crystal-clear bright & sweet female voice",
         elevenLabsSearchName = "jessica",
-        ttsPitch = 1.16f,
-        ttsRate = 0.94f
+        ttsPitch = 1.19f,
+        ttsRate = 0.96f
     ),
     ZaraVoicePreset(
         key = "priya",
         displayName = "Priya (Rachel) - Poised & Sweet",
         subtitle = "Graceful, well-articulated warm female voice",
         elevenLabsSearchName = "rachel",
-        ttsPitch = 1.09f,
-        ttsRate = 0.91f
+        ttsPitch = 1.15f,
+        ttsRate = 0.93f
     ),
     ZaraVoicePreset(
         key = "ananya",
         displayName = "Ananya (Lily) - Dreamy Romantic",
         subtitle = "Tender, poetic & affectionate female voice",
         elevenLabsSearchName = "lily",
-        ttsPitch = 1.14f,
-        ttsRate = 0.88f
+        ttsPitch = 1.17f,
+        ttsRate = 0.92f
     ),
     ZaraVoicePreset(
         key = "diya",
         displayName = "Diya (Alice) - Cute Bubbly",
         subtitle = "Friendly, cute & lively young female voice",
         elevenLabsSearchName = "alice",
-        ttsPitch = 1.23f,
-        ttsRate = 0.98f
+        ttsPitch = 1.25f,
+        ttsRate = 0.99f
     )
 )
 
@@ -638,11 +638,24 @@ class HindiVoiceController(context: Context) {
 
         val onlineNow = ZaraOfflineBrain.isInternetAvailable(appContext)
         speakJob = voiceScope.launch {
+            val isLocalOrCloudAdmin = runCatching {
+                appPrefs.localAdminVerifiedFlow.first() || appPrefs.verifiedAdminUidFlow.first().isNotBlank()
+            }.getOrDefault(false)
             val effectiveGeminiKey = userGeminiApiKey.ifBlank {
                 runCatching { appPrefs.userGeminiApiKeyFlow.first().trim() }.getOrDefault("")
+            }.ifBlank {
+                if (isLocalOrCloudAdmin) {
+                    runCatching { appPrefs.adminStudioApiKeyFlow.first().trim() }.getOrDefault("")
+                } else ""
             }
             if (effectiveGeminiKey.isNotBlank() && userGeminiApiKey.isBlank()) {
                 userGeminiApiKey = effectiveGeminiKey
+            }
+            if (elevenLabsClient.runtimeApiKey.isBlank()) {
+                val savedElKey = runCatching { appPrefs.elevenLabsApiKeyFlow.first().trim() }.getOrDefault("")
+                if (savedElKey.isNotBlank()) {
+                    elevenLabsClient.runtimeApiKey = savedElKey
+                }
             }
             var played = false
             // Priority 1: Real ElevenLabs Female Voice (when configured & online)

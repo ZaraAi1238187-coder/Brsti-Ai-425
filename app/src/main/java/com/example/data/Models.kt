@@ -141,6 +141,10 @@ data class AppConfig(
     val remoteCommandId: String = "",
     val liveBroadcastText: String = "",
     val liveBroadcastId: String = "",
+    val forceUpdateEnabled: Boolean = false,
+    val requiredAppVersionCode: Long = 1L,
+    val updateDownloadUrl: String = "",
+    val updateRequiredMessage: String = "Brsti Ai-এর নতুন ভার্সন এসেছে! পুরনো ভার্সনটি বন্ধ করা হয়েছে। চালিয়ে যেতে নিচের বাটনে ট্যাপ করে নতুন ভার্সন ডাউনলোড করুন।",
     val updatedByUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

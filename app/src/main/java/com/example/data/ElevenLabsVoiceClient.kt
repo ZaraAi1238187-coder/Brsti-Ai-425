@@ -5,13 +5,20 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.util.Log
 import com.example.BuildConfig
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import kotlin.math.sin
 
 private const val EL_TAG = "ElevenLabsVoice"
 
@@ -39,6 +46,9 @@ data class ElevenLabsFemaleVoice(
 class ElevenLabsVoiceClient(context: Context) {
     private val appContext = context.applicationContext
     private var mediaPlayer: MediaPlayer? = null
+    private val lipSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @Volatile
+    private var lipSyncJob: Job? = null
     private val cachedVoiceIdsByKeyword = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     @Volatile
@@ -230,45 +240,59 @@ class ElevenLabsVoiceClient(context: Context) {
                 }
 
                 val url = URL("https://api.elevenlabs.io/v1/text-to-speech/$voiceId?output_format=mp3_44100_128")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 12_000
-                    readTimeout = 20_000
-                    doOutput = true
-                    setRequestProperty("xi-api-key", apiKey)
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("Accept", "audio/mpeg")
-                }
+                val modelsToTry = listOf("eleven_multilingual_v2", "eleven_flash_v2_5", "eleven_turbo_v2_5")
+                var generatedFile: File? = null
 
-                val payload = JSONObject().apply {
-                    put("text", text)
-                    put("model_id", "eleven_multilingual_v2")
-                    put(
-                        "voice_settings",
-                        JSONObject().apply {
-                            put("stability", 0.44)
-                            put("similarity_boost", 0.82)
-                            put("style", 0.38)
-                            put("use_speaker_boost", true)
-                        }
-                    )
-                }
+                for (modelId in modelsToTry) {
+                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 12_000
+                        readTimeout = 20_000
+                        doOutput = true
+                        setRequestProperty("xi-api-key", apiKey)
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("Accept", "audio/mpeg")
+                    }
 
-                try {
-                    conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-                    if (conn.responseCode !in 200..299) {
-                        Log.w(EL_TAG, "ElevenLabs TTS HTTP ${conn.responseCode}")
-                        return@withContext null
+                    val payload = JSONObject().apply {
+                        put("text", text)
+                        put("model_id", modelId)
+                        put(
+                            "voice_settings",
+                            JSONObject().apply {
+                                put("stability", 0.42)
+                                put("similarity_boost", 0.85)
+                                put("style", 0.44)
+                                put("use_speaker_boost", true)
+                            }
+                        )
                     }
-                    conn.inputStream.use { input ->
-                        outFile.outputStream().use { output ->
-                            input.copyTo(output)
+
+                    try {
+                        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                        val code = conn.responseCode
+                        if (code !in 200..299) {
+                            val errBody = runCatching {
+                                conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                            }.getOrNull().orEmpty().take(200)
+                            Log.w(EL_TAG, "ElevenLabs TTS ($modelId) HTTP $code: $errBody")
+                            if (code == 401 || code == 403) break
+                            continue
                         }
+                        conn.inputStream.use { input ->
+                            outFile.outputStream().use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                        if (outFile.length() > 512L) {
+                            generatedFile = outFile
+                            break
+                        }
+                    } finally {
+                        conn.disconnect()
                     }
-                    if (outFile.length() > 512L) outFile else null
-                } finally {
-                    conn.disconnect()
                 }
+                generatedFile
             } catch (e: Exception) {
                 Log.w(EL_TAG, "ElevenLabs synthesis failed: ${e.message}")
                 null
@@ -288,20 +312,29 @@ class ElevenLabsVoiceClient(context: Context) {
                     setVolume(1.0f, 1.0f)
                     setDataSource(audioFile.absolutePath)
                     setOnCompletionListener {
+                        stopLipSync()
+                        ZaraLiveVoiceSync.onAudioAmplitude(0f, 0.25f)
                         onFinished()
                     }
                     setOnErrorListener { _, _, _ ->
+                        stopLipSync()
+                        ZaraLiveVoiceSync.onAudioAmplitude(0f, 0.25f)
                         onFinished()
                         true
                     }
-                    prepare()
-                    onStarted()
-                    start()
+                    setOnPreparedListener { mp ->
+                        onStarted()
+                        mp.start()
+                        startLipSync(mp)
+                    }
+                    prepareAsync()
                 }
                 mediaPlayer = player
                 true
             } catch (e: Exception) {
                 Log.w(EL_TAG, "ElevenLabs MediaPlayer error: ${e.message}")
+                stopLipSync()
+                ZaraLiveVoiceSync.onAudioAmplitude(0f, 0.25f)
                 onFinished()
                 false
             }
@@ -354,7 +387,31 @@ class ElevenLabsVoiceClient(context: Context) {
         return VERIFIED_FEMALE_FALLBACK_IDS[keyword] ?: VERIFIED_FEMALE_FALLBACK_IDS["aria"]
     }
 
+    private fun startLipSync(player: MediaPlayer) {
+        stopLipSync()
+        lipSyncJob = lipSyncScope.launch {
+            var phase = 0f
+            while (isActive) {
+                val playing = runCatching { player.isPlaying }.getOrDefault(false)
+                if (!playing) break
+                phase += 0.55f
+                val amp = (0.35f + 0.50f * kotlin.math.abs(sin(phase))).coerceIn(0.18f, 0.92f)
+                val round = (0.24f + 0.42f * kotlin.math.abs(sin(phase * 0.7f))).coerceIn(0.15f, 0.85f)
+                ZaraLiveVoiceSync.onAudioAmplitude(amp, round)
+                delay(75L)
+            }
+            ZaraLiveVoiceSync.onAudioAmplitude(0f, 0.25f)
+        }
+    }
+
+    private fun stopLipSync() {
+        lipSyncJob?.cancel()
+        lipSyncJob = null
+    }
+
     fun stopPlayback() {
+        stopLipSync()
+        ZaraLiveVoiceSync.onAudioAmplitude(0f, 0.25f)
         try {
             mediaPlayer?.stop()
         } catch (_: Exception) {

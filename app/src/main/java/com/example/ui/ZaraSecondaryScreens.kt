@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -88,6 +89,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.data.AppConfig
 import com.example.data.ZaraDeviceCommandHelper
 import com.example.service.ZaraPhoneControlAccessibilityService
@@ -648,6 +650,152 @@ fun ServerShutdownScreen(
                         }
                         .padding(vertical = 6.dp)
                         .testTag("shutdown_version_footer")
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Full-screen Force Update blocker triggered when Admin turns on Force Update
+ * or raises requiredAppVersionCode above this APK's versionCode.
+ */
+@Composable
+fun ForceUpdateScreen(
+    message: String,
+    downloadUrl: String,
+    uiLanguage: String = "bn",
+    onSecretAdminTriggered: () -> Unit
+) {
+    val context = LocalContext.current
+    val lang = uiLanguage.lowercase()
+    var secretTapCount by remember { mutableIntStateOf(0) }
+    var lastTapMs by remember { mutableLongStateOf(0L) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF0A1022), Color(0xFF131D3A), Color(0xFF080B14))))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 460.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = Color(0xFF121A32),
+            border = BorderStroke(1.5.dp, Color(0xFF00E5FF).copy(alpha = 0.7f))
+        ) {
+            Column(
+                modifier = Modifier.padding(26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(80.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF00E5FF).copy(alpha = 0.14f))
+                        .border(2.dp, Color(0xFF00E5FF), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = "Update required",
+                        tint = Color(0xFF00E5FF),
+                        modifier = Modifier.size(40.dp)
+                    )
+                }
+
+                Text(
+                    text = when (lang) {
+                        "en" -> "New App Update Required"
+                        "hi" -> "नया ऐप अपडेट ज़रूरी है"
+                        else -> "নতুন অ্যাপ আপডেট প্রয়োজন"
+                    },
+                    fontFamily = PlusJakartaSansFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 22.sp,
+                    color = Color.White,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = message.ifBlank {
+                        when (lang) {
+                            "en" -> "A newer version of Brsti Ai is available. This older version has been paused. Please download the latest version below to continue."
+                            "hi" -> "Brsti Ai का नया वर्ज़न आ गया है। पुराना वर्ज़न बंद कर दिया गया है। जारी रखने के लिए नीचे बटन दबाकर नया वर्ज़न डाउनलोड करें।"
+                            else -> "Brsti Ai-এর নতুন ভার্সন এসেছে! পুরনো ভার্সনটি বন্ধ করা হয়েছে। চালিয়ে যেতে নিচের বাটনে ট্যাপ করে নতুন ভার্সন ডাউনলোড করুন।"
+                        }
+                    },
+                    fontFamily = PlusJakartaSansFontFamily,
+                    fontSize = 14.5.sp,
+                    lineHeight = 22.sp,
+                    color = Color(0xFFD6E2F5),
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Button(
+                    onClick = {
+                        if (downloadUrl.isNotBlank()) {
+                            openExternalWebsite(context, downloadUrl, uiLanguage)
+                        } else {
+                            val noLinkMsg = when (lang) {
+                                "en" -> "Download link not configured yet."
+                                "hi" -> "डाउनलोड लिंक अभी सेट नहीं है।"
+                                else -> "ডাউনলোড লিংক এখনো সেট করা হয়নি।"
+                            }
+                            Toast.makeText(context, noLinkMsg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("force_update_download_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF00E5FF),
+                        contentColor = Color(0xFF081020)
+                    )
+                ) {
+                    Text(
+                        text = when (lang) {
+                            "en" -> "Download New Version"
+                            "hi" -> "नया वर्ज़न डाउनलोड करें"
+                            else -> "নতুন ভার্সন ডাউনলোড করুন"
+                        },
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.5.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Brsti Ai",
+                    fontFamily = PlusJakartaSansFontFamily,
+                    fontSize = 11.5.sp,
+                    color = Color(0xFF7B8DB5),
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            val now = System.currentTimeMillis()
+                            secretTapCount = if (now - lastTapMs > 3800L) 1 else secretTapCount + 1
+                            lastTapMs = now
+                            if (secretTapCount >= 7) {
+                                secretTapCount = 0
+                                onSecretAdminTriggered()
+                            }
+                        }
+                        .padding(vertical = 6.dp)
+                        .testTag("force_update_version_footer")
                 )
             }
         }

@@ -207,8 +207,20 @@ test("Admin can list users, grant premium, ban users, and update appConfig", asy
     adminDb.collection("appConfig").doc("main").update({
       premiumWebsiteUrl: "https://zaraai.example.com/buy",
       freeTrialMinutes: 20,
+      forceUpdateEnabled: true,
+      requiredAppVersionCode: 2,
+      updateDownloadUrl: "https://brstiai.example.com/latest.apk",
+      updateRequiredMessage: "Please update Brsti Ai.",
       updatedByUid: ADMIN_UID,
       updatedAt: pastDate(1000),
+    })
+  );
+
+  await assertFails(
+    adminDb.collection("appConfig").doc("main").update({
+      updateDownloadUrl: "ftp://invalid-scheme.example.com/app.apk",
+      updatedByUid: ADMIN_UID,
+      updatedAt: pastDate(900),
     })
   );
 

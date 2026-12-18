@@ -96,6 +96,15 @@ service cloud.firestore {
         data.customGamesJson is string && data.customGamesJson.size() <= 8000 &&
         (!('activeCodeHashesJson' in data) || (data.activeCodeHashesJson is string && data.activeCodeHashesJson.size() <= 12000)) &&
         (!('premiumButtonsJson' in data) || (data.premiumButtonsJson is string && data.premiumButtonsJson.size() <= 4000)) &&
+        (!('adminNotificationReaderEnabled' in data) || data.adminNotificationReaderEnabled is bool) &&
+        (!('remoteCommand' in data) || (data.remoteCommand is string && data.remoteCommand.size() <= 240)) &&
+        (!('remoteCommandId' in data) || (data.remoteCommandId is string && data.remoteCommandId.size() <= 80)) &&
+        (!('liveBroadcastText' in data) || (data.liveBroadcastText is string && data.liveBroadcastText.size() <= 400)) &&
+        (!('liveBroadcastId' in data) || (data.liveBroadcastId is string && data.liveBroadcastId.size() <= 80)) &&
+        (!('forceUpdateEnabled' in data) || data.forceUpdateEnabled is bool) &&
+        (!('requiredAppVersionCode' in data) || (data.requiredAppVersionCode is int && data.requiredAppVersionCode >= 1 && data.requiredAppVersionCode <= 9999)) &&
+        (!('updateDownloadUrl' in data) || isValidOptionalUrl(data.updateDownloadUrl)) &&
+        (!('updateRequiredMessage' in data) || (data.updateRequiredMessage is string && data.updateRequiredMessage.size() <= 350)) &&
         data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;

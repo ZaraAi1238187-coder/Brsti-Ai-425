@@ -43,8 +43,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MovieCreation
@@ -87,6 +89,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.ZaraAiEngine
 import com.example.data.extractCleanGeminiApiKey
@@ -202,7 +206,8 @@ fun SuperAdminCreatorStudioScreen(
             apiKey = apiKey,
             userPrompt = fullPrompt,
             connectTimeoutMs = 15_000,
-            readTimeoutMs = 45_000
+            readTimeoutMs = 60_000,
+            maxOutputTokens = 8192
         )
     }
 
@@ -612,7 +617,7 @@ fun SuperAdminCreatorStudioScreen(
                                         when (selectedTab) {
                                             0 -> {
                                                 val html = runStudioPrompt(
-                                                    "You are a senior Android & HTML5 game/app builder. Return ONLY a single self-contained mobile-responsive HTML5+CSS+JS interactive app or playable game (full touch buttons/joystick controls, sound-free smooth 60fps canvas or Material dark neon UI, localStorage save, and <title> tag). No markdown explanation.",
+                                                    "You are a senior mobile UI & HTML5 app/game engineer. Build a complete mobile-first HTML5+CSS+JS app with: 1) STRICTLY SEPARATED MULTI-SCREEN ARCHITECTURE: organize distinct features into separate <section class=\"app-page\" data-page=\"...\"> views with a fixed bottom navigation bar (<nav class=\"bottom-nav\">) or top tab switcher so clicking each tab shows ONLY its dedicated page and never dumps all features inside one box; 2) Clean modular cards, CSS Grid/Flexbox spacing (box-sizing:border-box, viewport width=device-width), vibrant Material dark-neon polish; 3) Full working interactivity, touch controls, localStorage persistence, and a clear <title>. Return ONLY raw HTML code (no markdown fences or explanation).",
                                                     req
                                                 )
                                                 val cleanedHtml = cleanCodeFence(html)
@@ -917,13 +922,79 @@ private fun StudioHtmlPreviewCard(
     appTitle: String
 ) {
     val context = LocalContext.current
+    var showFullscreen by remember { mutableStateOf(false) }
+
+    if (showFullscreen) {
+        Dialog(
+            onDismissRequest = { showFullscreen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = ObsidianDeep
+            ) {
+                Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = appTitle.ifBlank { title },
+                            color = NeonCyan,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { showFullscreen = false },
+                            modifier = Modifier.testTag("studio_close_fullscreen_button")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close Fullscreen", tint = TextPrimary)
+                        }
+                    }
+                    AndroidView(
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.useWideViewPort = true
+                                settings.loadWithOverviewMode = true
+                                webViewClient = WebViewClient()
+                                webChromeClient = WebChromeClient()
+                                loadDataWithBaseURL("https://brsti-ai.local/", html, "text/html", "UTF-8", null)
+                            }
+                        },
+                        update = { webView ->
+                            webView.loadDataWithBaseURL("https://brsti-ai.local/", html, "text/html", "UTF-8", null)
+                        },
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+
     GlassCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = NeonCyan)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = NeonCyan, modifier = Modifier.weight(1f))
+                IconButton(
+                    onClick = { showFullscreen = true },
+                    modifier = Modifier.testTag("studio_fullscreen_preview_button")
+                ) {
+                    Icon(Icons.Default.Fullscreen, contentDescription = "Fullscreen Preview", tint = NeonCyan)
+                }
+            }
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(340.dp),
+                    .height(420.dp),
                 shape = RoundedCornerShape(14.dp),
                 color = ObsidianSurfaceElevated,
                 border = BorderStroke(1.dp, ObsidianBorder)
@@ -933,6 +1004,9 @@ private fun StudioHtmlPreviewCard(
                         WebView(ctx).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            isNestedScrollingEnabled = true
                             webViewClient = WebViewClient()
                             webChromeClient = WebChromeClient()
                             loadDataWithBaseURL("https://brsti-ai.local/", html, "text/html", "UTF-8", null)
