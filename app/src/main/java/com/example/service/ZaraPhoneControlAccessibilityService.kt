@@ -117,49 +117,106 @@ class ZaraPhoneControlAccessibilityService : AccessibilityService() {
             }
         }
 
-        private fun findScrollableNode(root: android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo? {
-            root ?: return null
-            if (root.isScrollable && root.isVisibleToUser) return root
-            for (i in 0 until root.childCount) {
-                val child = root.getChild(i) ?: continue
-                val found = findScrollableNode(child)
-                if (found != null) return found
+        private fun collectScrollableNodes(
+            node: android.view.accessibility.AccessibilityNodeInfo?,
+            out: MutableList<android.view.accessibility.AccessibilityNodeInfo>
+        ) {
+            node ?: return
+            if (node.isScrollable && node.isVisibleToUser) {
+                out.add(node)
             }
-            return null
+            for (i in 0 until node.childCount) {
+                collectScrollableNodes(node.getChild(i), out)
+            }
+        }
+
+        private fun findBestVerticalScrollableNode(
+            svc: ZaraPhoneControlAccessibilityService
+        ): android.view.accessibility.AccessibilityNodeInfo? {
+            val dm = svc.resources.displayMetrics
+            val screenH = dm.heightPixels.coerceAtLeast(640)
+            val candidates = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
+            val roots = buildList {
+                svc.rootInActiveWindow?.let { add(it) }
+                runCatching {
+                    svc.windows?.forEach { win ->
+                        if (win.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
+                            win.root?.let { add(it) }
+                        }
+                    }
+                }
+            }
+            for (root in roots) {
+                collectScrollableNodes(root, candidates)
+            }
+            if (candidates.isEmpty()) return null
+            val rect = android.graphics.Rect()
+            return candidates.maxByOrNull { node ->
+                node.getBoundsInScreen(rect)
+                val height = rect.height().coerceAtLeast(0)
+                val width = rect.width().coerceAtLeast(0)
+                // Strongly prefer tall vertical feeds over horizontal story bars
+                val verticalBonus = if (height >= (screenH * 0.40f)) 1_000_000 else 0
+                verticalBonus + (height * 2) + width
+            }
+        }
+
+        private fun scrollViaNodeAction(svc: ZaraPhoneControlAccessibilityService, forward: Boolean): Boolean {
+            return runCatching {
+                val node = findBestVerticalScrollableNode(svc) ?: return false
+                val action = if (forward) {
+                    android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                } else {
+                    android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                }
+                node.performAction(action)
+            }.getOrDefault(false)
         }
 
         /** Scrolls page DOWN (finger swipes upward from bottom to top) across ANY open app! */
         fun scrollDown(): Boolean {
             val svc = instanceRef?.get() ?: return false
-            val swiped = svc.performSwipeGesture(
-                startXFraction = 0.50f,
-                startYFraction = 0.78f,
-                endXFraction = 0.50f,
-                endYFraction = 0.22f,
-                durationMs = 230L
-            )
-            if (swiped) return true
-            return runCatching {
-                val scrollable = findScrollableNode(svc.rootInActiveWindow) ?: return false
-                scrollable.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-            }.getOrDefault(false)
+            val dm = svc.resources.displayMetrics
+            val w = dm.widthPixels.toFloat().coerceAtLeast(360f)
+            val h = dm.heightPixels.toFloat().coerceAtLeast(640f)
+            val path = Path().apply {
+                moveTo(w * 0.50f, h * 0.80f)
+                lineTo(w * 0.50f, h * 0.18f)
+            }
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, 260L))
+                .build()
+            val callback = object : GestureResultCallback() {
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    scrollViaNodeAction(svc, forward = true)
+                }
+            }
+            val dispatched = runCatching { svc.dispatchGesture(gesture, callback, null) }.getOrDefault(false)
+            if (dispatched) return true
+            return scrollViaNodeAction(svc, forward = true)
         }
 
         /** Scrolls page UP (finger swipes downward from top to bottom) across ANY open app! */
         fun scrollUp(): Boolean {
             val svc = instanceRef?.get() ?: return false
-            val swiped = svc.performSwipeGesture(
-                startXFraction = 0.50f,
-                startYFraction = 0.24f,
-                endXFraction = 0.50f,
-                endYFraction = 0.80f,
-                durationMs = 230L
-            )
-            if (swiped) return true
-            return runCatching {
-                val scrollable = findScrollableNode(svc.rootInActiveWindow) ?: return false
-                scrollable.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
-            }.getOrDefault(false)
+            val dm = svc.resources.displayMetrics
+            val w = dm.widthPixels.toFloat().coerceAtLeast(360f)
+            val h = dm.heightPixels.toFloat().coerceAtLeast(640f)
+            val path = Path().apply {
+                moveTo(w * 0.50f, h * 0.22f)
+                lineTo(w * 0.50f, h * 0.82f)
+            }
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, 260L))
+                .build()
+            val callback = object : GestureResultCallback() {
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    scrollViaNodeAction(svc, forward = false)
+                }
+            }
+            val dispatched = runCatching { svc.dispatchGesture(gesture, callback, null) }.getOrDefault(false)
+            if (dispatched) return true
+            return scrollViaNodeAction(svc, forward = false)
         }
 
         fun swipeLeft(): Boolean {

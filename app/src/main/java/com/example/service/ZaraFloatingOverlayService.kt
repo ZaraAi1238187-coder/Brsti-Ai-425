@@ -43,6 +43,7 @@ import com.example.R
 import com.example.data.BrstiSafetyAndAbuseGuard
 import com.example.data.DeviceCommandResult
 import com.example.data.HindiVoiceController
+import com.example.data.BargeInDetector
 import com.example.data.VoiceGuardianEngine
 import com.example.data.ZaraAiEngine
 import com.example.data.ZaraDeviceCommandHelper
@@ -102,6 +103,7 @@ class ZaraFloatingOverlayService : Service() {
     private var preferences: ZaraPreferences? = null
 
     private var speechRecognizer: SpeechRecognizer? = null
+    private val bargeInDetector by lazy { BargeInDetector(applicationContext) }
     private var isRecognizerListening: Boolean = false
     private var awaitingFollowUpCommand: Boolean = false
     private var followUpExpiresAtMs: Long = 0L
@@ -463,9 +465,26 @@ class ZaraFloatingOverlayService : Service() {
         // When Zara is sleeping on screen OR app is in background, keep listening for "Zara" wake-word!
         val ttsBusy = voiceController?.isSpeaking?.value == true
         val elapsedSinceSpeak = System.currentTimeMillis() - lastSpeakEndedAtMs
-        val inEchoCooldown = (voiceController?.isInPostSpeechCooldown(600L) == true) ||
-            (lastSpeakEndedAtMs > 0L && elapsedSinceSpeak in 0L..599L)
+        val inEchoCooldown = (voiceController?.isInPostSpeechCooldown(280L) == true) ||
+            (lastSpeakEndedAtMs > 0L && elapsedSinceSpeak in 0L..279L)
         val yieldForActiveForeground = foregroundAppVisible && !foregroundCharacterSleeping
+        if (ttsBusy && !yieldForActiveForeground && !foregroundMicBusy) {
+            if (isRecognizerListening) resetRecognizer()
+            lastSpeakEndedAtMs = System.currentTimeMillis()
+            // Allow owner to interrupt Brsti mid-sentence in 24x7 background mode!
+            bargeInDetector.start {
+                mainHandler.post {
+                    voiceController?.stopSpeaking()
+                    lastSpeakEndedAtMs = 0L
+                    scheduleWakeWordListen(90L)
+                }
+            }
+            scheduleWakeWordListen(180L)
+            return
+        } else if (bargeInDetector.isRunning) {
+            bargeInDetector.stop()
+        }
+
         if (yieldForActiveForeground || foregroundMicBusy || ttsBusy || inEchoCooldown || isProcessingCommand || isVerifyingGuardian) {
             if (ttsBusy) {
                 lastSpeakEndedAtMs = System.currentTimeMillis()
@@ -474,10 +493,10 @@ class ZaraFloatingOverlayService : Service() {
                 resetRecognizer()
             }
             val nextDelay = if (inEchoCooldown) {
-                val remCtrl = voiceController?.remainingPostSpeechCooldownMs(600L) ?: 0L
-                val remLocal = (600L - elapsedSinceSpeak).coerceAtLeast(0L)
-                maxOf(remCtrl, remLocal).coerceAtLeast(180L)
-            } else 650L
+                val remCtrl = voiceController?.remainingPostSpeechCooldownMs(280L) ?: 0L
+                val remLocal = (280L - elapsedSinceSpeak).coerceAtLeast(0L)
+                maxOf(remCtrl, remLocal).coerceAtLeast(90L)
+            } else 220L
             scheduleWakeWordListen(nextDelay)
             return
         }
@@ -494,17 +513,17 @@ class ZaraFloatingOverlayService : Service() {
                         context = applicationContext,
                         enrolledJson = voiceGuardianProfile,
                         sensitivity = voiceGuardianSensitivity,
-                        durationMs = 1350L
+                        durationMs = 580L
                     )
                 }.getOrNull()
                 isVerifyingGuardian = false
                 mainHandler.post {
                     when (verifyResult) {
                         is com.example.data.VoiceVerifyResult.Verified -> {
-                            guardianVerifiedUntilMs = System.currentTimeMillis() + 9_000L
+                            guardianVerifiedUntilMs = System.currentTimeMillis() + 25_000L
                             beginBackgroundRecognizer()
                         }
-                        else -> scheduleWakeWordListen(850L)
+                        else -> scheduleWakeWordListen(320L)
                     }
                 }
             }
@@ -533,9 +552,9 @@ class ZaraFloatingOverlayService : Service() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 250L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 380L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 260L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 150L)
                 if (!ZaraOfflineBrain.isInternetAvailable(this@ZaraFloatingOverlayService)) {
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 }
@@ -545,7 +564,7 @@ class ZaraFloatingOverlayService : Service() {
         } catch (_: Exception) {
             isRecognizerListening = false
             resetRecognizer()
-            scheduleWakeWordListen(2500L)
+            scheduleWakeWordListen(900L)
         }
     }
 
@@ -599,7 +618,7 @@ class ZaraFloatingOverlayService : Service() {
                     wakeWordEnabled = false
                     return
                 }
-                else -> 1100L
+                else -> 320L
             }
             scheduleWakeWordListen(backoff)
         }
@@ -611,7 +630,7 @@ class ZaraFloatingOverlayService : Service() {
             if (spoken.isNotBlank()) {
                 handleBackgroundUtterance(spoken)
             } else {
-                scheduleWakeWordListen(800L)
+                scheduleWakeWordListen(180L)
             }
         }
 
@@ -633,7 +652,7 @@ class ZaraFloatingOverlayService : Service() {
 
         // Never self-trigger on background noise/TV/music — require wake word, active follow-up window, or verified Voice Guardian speaker!
         if (!containsWakeWord && !inFollowUpWindow && !guardianNoWakeWord) {
-            scheduleWakeWordListen(450L)
+            scheduleWakeWordListen(180L)
             return
         }
 
@@ -651,7 +670,7 @@ class ZaraFloatingOverlayService : Service() {
         // User only called Brsti's name -> brief ack & keep 90-second direct chat window open!
         if (commandBody.length < 2) {
             if (!containsWakeWord) {
-                scheduleWakeWordListen(450L)
+                scheduleWakeWordListen(180L)
                 return
             }
             awaitingFollowUpCommand = true
@@ -662,7 +681,7 @@ class ZaraFloatingOverlayService : Service() {
                 else -> "बोलो।"
             }
             voiceController?.speakHindi(wakeAck)
-            scheduleWakeWordListen(1100L)
+            scheduleWakeWordListen(380L)
             return
         }
 
@@ -680,7 +699,7 @@ class ZaraFloatingOverlayService : Service() {
         if (instantDeviceCmd.handled) {
             voiceController?.speakHindi(instantDeviceCmd.replyText)
             isProcessingCommand = false
-            scheduleWakeWordListen(950L)
+            scheduleWakeWordListen(320L)
             return
         }
 
@@ -814,7 +833,7 @@ class ZaraFloatingOverlayService : Service() {
                 }
             } finally {
                 isProcessingCommand = false
-                scheduleWakeWordListen(1500L)
+                scheduleWakeWordListen(380L)
             }
         }
     }
@@ -980,6 +999,7 @@ class ZaraFloatingOverlayService : Service() {
         isRunning = false
         runCatching { unregisterReceiver(batteryReceiver) }
         stopWakeWordRecognizer()
+        bargeInDetector.release()
         removeOverlayViews()
         voiceController?.release()
         serviceScope.cancel()

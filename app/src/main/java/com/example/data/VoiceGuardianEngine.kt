@@ -206,7 +206,7 @@ object VoiceGuardianEngine {
         context: Context,
         enrolledJson: String,
         sensitivity: String = "balanced",
-        durationMs: Long = 1850L
+        durationMs: Long = 680L
     ): VoiceVerifyResult = withContext(Dispatchers.IO) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return@withContext VoiceVerifyResult.Error("Microphone permission required.")
@@ -421,7 +421,7 @@ object VoiceGuardianEngine {
             idx += FRAME_STEP
         }
 
-        if (frameVectors.size < 8) return null
+        if (frameVectors.size < 5) return null
 
         val centroid = DoubleArray(FEATURE_DIM)
         for (v in frameVectors) {

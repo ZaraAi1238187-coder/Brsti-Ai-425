@@ -58,6 +58,7 @@ import com.example.data.HindiSpeechInputController
 import com.example.data.HindiVoiceController
 import com.example.data.SocialAccountStats
 import com.example.data.UiState
+import com.example.data.BargeInDetector
 import com.example.data.VoiceGuardianEngine
 import com.example.data.VoiceVerifyResult
 import com.example.data.ZaraAiEngine
@@ -350,10 +351,12 @@ private fun ZaraMainExperience(
 
     val voiceController = remember(context) { HindiVoiceController(context) }
     val speechInputController = remember(context) { HindiSpeechInputController(context) }
+    val bargeInDetector = remember(context) { BargeInDetector(context) }
     var elevenLabsFemaleVoices by remember { mutableStateOf<List<ElevenLabsFemaleVoice>>(emptyList()) }
 
     DisposableEffect(Unit) {
         onDispose {
+            bargeInDetector.release()
             voiceController.release()
             speechInputController.stopListening()
         }
@@ -593,13 +596,13 @@ private fun ZaraMainExperience(
             !accessStatus.isUpdateRequired &&
             !accessStatus.isBanned
         ) {
-            val cooldownMs = voiceController.remainingPostSpeechCooldownMs(600L).coerceAtLeast(350L)
+            val cooldownMs = voiceController.remainingPostSpeechCooldownMs(280L).coerceAtLeast(90L)
             delay(cooldownMs)
             if (
                 currentRoute == ZaraRoute.HOME_SHELL &&
                 voiceFeatureActive &&
                 !voiceController.isSpeaking.value &&
-                !voiceController.isInPostSpeechCooldown(600L) &&
+                !voiceController.isInPostSpeechCooldown(280L) &&
                 !speechInputController.isListening.value &&
                 !isGenerating &&
                 !accessStatus.isUpdateRequired
@@ -610,22 +613,22 @@ private fun ZaraMainExperience(
                         context = context,
                         enrolledJson = voiceGuardianProfile,
                         sensitivity = voiceGuardianSensitivity,
-                        durationMs = 1350L
+                        durationMs = 580L
                     )
                     when (check) {
                         is VoiceVerifyResult.Verified -> {
-                            guardianVerifiedUntilMs = System.currentTimeMillis() + 9_000L
+                            guardianVerifiedUntilMs = System.currentTimeMillis() + 25_000L
                             voiceInputError = null
                         }
                         is VoiceVerifyResult.Rejected -> {
                             voiceInputError = check.reason
-                            delay(950L)
+                            delay(550L)
                             autoListenRetryTick++
                             return@LaunchedEffect
                         }
                         is VoiceVerifyResult.AmbientNoiseIgnored,
                         is VoiceVerifyResult.Error -> {
-                            delay(600L)
+                            delay(240L)
                             autoListenRetryTick++
                             return@LaunchedEffect
                         }
@@ -660,7 +663,7 @@ private fun ZaraMainExperience(
                             }
                         } else {
                             scope.launch {
-                                delay(450L)
+                                delay(160L)
                                 autoListenRetryTick++
                             }
                         }
@@ -668,12 +671,37 @@ private fun ZaraMainExperience(
                     onError = {
                         // Self-healing auto-retry so hands-free listening NEVER dies on silence, timeout, or offline switch!
                         scope.launch {
-                            delay(650L)
+                            delay(200L)
                             autoListenRetryTick++
                         }
                     }
                 )
             }
+        }
+    }
+
+    // Live Barge-In: Let the owner interrupt Brsti MID-SENTENCE while she is talking!
+    LaunchedEffect(
+        currentRoute,
+        hasMicPermission,
+        voiceFeatureActive,
+        isSpeaking
+    ) {
+        if (
+            currentRoute == ZaraRoute.HOME_SHELL &&
+            hasMicPermission &&
+            voiceFeatureActive &&
+            isSpeaking
+        ) {
+            bargeInDetector.start {
+                scope.launch {
+                    voiceController.stopSpeaking()
+                    delay(120L)
+                    autoListenRetryTick++
+                }
+            }
+        } else {
+            bargeInDetector.stop()
         }
     }
 
@@ -1000,7 +1028,9 @@ private fun ZaraMainExperience(
         voiceController.stopSpeaking()
         voiceInputError = null
 
-        val shouldVerifyOwner = voiceGuardianEnabled && VoiceGuardianEngine.isProfileEnrolled(voiceGuardianProfile)
+        val shouldVerifyOwner = voiceGuardianEnabled &&
+            VoiceGuardianEngine.isProfileEnrolled(voiceGuardianProfile) &&
+            System.currentTimeMillis() > guardianVerifiedUntilMs
         if (shouldVerifyOwner) {
             scope.launch {
                 val verifyingToast = when (uiLanguage.lowercase()) {
@@ -1012,11 +1042,12 @@ private fun ZaraMainExperience(
                 val check = VoiceGuardianEngine.verifyLiveSpeaker(
                     context = context,
                     enrolledJson = voiceGuardianProfile,
-                    sensitivity = voiceGuardianSensitivity
+                    sensitivity = voiceGuardianSensitivity,
+                    durationMs = 580L
                 )
                 when (check) {
                     is VoiceVerifyResult.Verified -> {
-                        guardianVerifiedUntilMs = System.currentTimeMillis() + 10_000L
+                        guardianVerifiedUntilMs = System.currentTimeMillis() + 25_000L
                         Toast.makeText(
                             context,
                             "Welcome ${check.speakerName} (#${check.slot})!",

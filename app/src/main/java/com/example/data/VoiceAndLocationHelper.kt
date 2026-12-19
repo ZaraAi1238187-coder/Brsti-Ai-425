@@ -239,7 +239,7 @@ class HindiVoiceController(context: Context) {
     @Volatile
     private var lastSpeakFinishedAtMs: Long = 0L
 
-    fun isInPostSpeechCooldown(minCooldownMs: Long = 600L): Boolean {
+    fun isInPostSpeechCooldown(minCooldownMs: Long = 280L): Boolean {
         if (_isSpeaking.value) return true
         val ended = lastSpeakFinishedAtMs
         if (ended <= 0L) return false
@@ -247,7 +247,7 @@ class HindiVoiceController(context: Context) {
         return elapsed in 0L until minCooldownMs
     }
 
-    fun remainingPostSpeechCooldownMs(minCooldownMs: Long = 600L): Long {
+    fun remainingPostSpeechCooldownMs(minCooldownMs: Long = 280L): Long {
         if (_isSpeaking.value) return minCooldownMs
         val ended = lastSpeakFinishedAtMs
         if (ended <= 0L) return 0L
@@ -1054,9 +1054,9 @@ class HindiSpeechInputController(context: Context) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 250L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 380L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 260L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 150L)
             if (!ZaraOfflineBrain.isInternetAvailable(appContext)) {
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }

@@ -19,8 +19,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "ZaraAiEngine"
-private const val PRIMARY_TIMEOUT_MS = 8_500L
-private const val FALLBACK_TIMEOUT_MS = 13_000L
+private const val PRIMARY_TIMEOUT_MS = 6_500L
+private const val FALLBACK_TIMEOUT_MS = 10_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
