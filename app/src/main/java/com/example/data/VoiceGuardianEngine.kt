@@ -239,11 +239,11 @@ object VoiceGuardianEngine {
             }
         }
 
-        // Strict speaker lock thresholds so unfamiliar voices are reliably rejected across the room
+        // Strict speaker lock thresholds so unfamiliar voices, friends & family are reliably rejected
         val threshold = when (sensitivity.lowercase()) {
-            "strict" -> 0.85f
-            "easy" -> 0.74f
-            else -> 0.80f
+            "strict" -> 0.87f
+            "easy" -> 0.76f
+            else -> 0.82f
         }
 
         if (bestMatch != null && bestScore >= threshold) {
@@ -360,11 +360,11 @@ object VoiceGuardianEngine {
         if (frameRmsList.isEmpty()) return null
         val sortedRms = frameRmsList.sorted()
         val noiseFloor = sortedRms[(sortedRms.size * 0.25).toInt().coerceIn(0, sortedRms.lastIndex)]
-        // Adaptive 3m-5m-10m far-field speech gate (picks up quiet/distant voices above ambient floor)
+        // Strong low-volume ambient noise gate: ignores silence, fan, TV hum, and distant chatter
         val minRmsThreshold = if (farFieldBoost) {
-            maxOf(0.0042, noiseFloor * 1.28)
+            maxOf(0.012, noiseFloor * 1.85)
         } else {
-            maxOf(0.011, noiseFloor * 1.50)
+            maxOf(0.018, noiseFloor * 2.10)
         }
 
         var idx = 0
@@ -391,8 +391,8 @@ object VoiceGuardianEngine {
             val rms = sqrt(energy / FRAME_SIZE)
             val zcr = zeroCrossings.toDouble() / FRAME_SIZE
 
-            // Human voice Activity Gate (VAD): rejects quiet ambient noise and harsh white-noise bursts
-            if (rms > minRmsThreshold && zcr in 0.012..0.34) {
+            // Human Voice Activity Gate (VAD): rejects quiet ambient noise, fan, music, and white-noise bursts
+            if (rms > minRmsThreshold && zcr in 0.015..0.30) {
                 val vec = DoubleArray(FEATURE_DIM)
                 var weightedFreqSum = 0.0
                 var totalMag = 1e-6
@@ -421,7 +421,7 @@ object VoiceGuardianEngine {
             idx += FRAME_STEP
         }
 
-        if (frameVectors.size < 6) return null
+        if (frameVectors.size < 8) return null
 
         val centroid = DoubleArray(FEATURE_DIM)
         for (v in frameVectors) {

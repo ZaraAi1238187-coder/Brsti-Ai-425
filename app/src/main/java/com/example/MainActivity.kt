@@ -521,39 +521,10 @@ private fun ZaraMainExperience(
         voiceController.setGirlfriendMode(girlfriendMode)
     }
 
-    // Instant cute female greeting on app open (first time entering Home) — no button tap needed!
-    LaunchedEffect(
-        currentRoute,
-        hasMicPermission,
-        voiceFeatureActive,
-        autoSpeakHindi,
-        accessStatus.isTrialExpired,
-        accessStatus.isServerShutdown,
-        accessStatus.isBanned
-    ) {
-        if (
-            !greetedOnLaunch &&
-            currentRoute == ZaraRoute.HOME_SHELL &&
-            hasMicPermission &&
-            voiceFeatureActive &&
-            autoSpeakHindi &&
-            !accessStatus.isTrialExpired &&
-            !accessStatus.isServerShutdown &&
-            !accessStatus.isBanned
-        ) {
+    // Never speak unprompted on app open: Brsti stays completely silent until the owner speaks.
+    LaunchedEffect(currentRoute) {
+        if (!greetedOnLaunch && currentRoute == ZaraRoute.HOME_SHELL) {
             greetedOnLaunch = true
-            delay(500L)
-            val greetLine = when (appLanguage.lowercase()) {
-                "bn" -> if (girlfriendMode) "হাই জান, আমি বৃষ্টি বলছি। বলো, আজ আমি তোমার জন্য কী করব?"
-                else "হাই, আমি বৃষ্টি বলছি। বলো, আজ আমি তোমার কীভাবে সাহায্য করতে পারি?"
-                "en" -> if (girlfriendMode) "Hi baby, Brsti is right here with you. Tell me what you want to talk about today."
-                else "Hi, I am Brsti. Go ahead and speak, I am listening to you right now."
-                "hinglish" -> if (girlfriendMode) "Hi jaan, main Brsti bol rahi hoon. Batao, aaj kya baat karni hai?"
-                else "Hi, main Brsti bol rahi hoon. Bolo, aaj main tumhari kya madad karoon?"
-                else -> if (girlfriendMode) "हाय जान, मैं बृष्टि बोल रही हूँ। बताओ, आज मुझसे क्या बात करनी है?"
-                else "हाय, मैं बृष्टि बोल रही हूँ। बोलो, आज मैं तुम्हारी क्या मदद करूँ?"
-            }
-            voiceController.speakHindi(greetLine)
         }
     }
 
@@ -622,11 +593,13 @@ private fun ZaraMainExperience(
             !accessStatus.isUpdateRequired &&
             !accessStatus.isBanned
         ) {
-            delay(350L)
+            val cooldownMs = voiceController.remainingPostSpeechCooldownMs(600L).coerceAtLeast(350L)
+            delay(cooldownMs)
             if (
                 currentRoute == ZaraRoute.HOME_SHELL &&
                 voiceFeatureActive &&
                 !voiceController.isSpeaking.value &&
+                !voiceController.isInPostSpeechCooldown(600L) &&
                 !speechInputController.isListening.value &&
                 !isGenerating &&
                 !accessStatus.isUpdateRequired
@@ -905,8 +878,9 @@ private fun ZaraMainExperience(
         }
     }
 
-    // Admin-Only Periodic Real API Poll (YouTube Data API v3 + TikTok Open API)
-    LaunchedEffect(accessStatus.isAdmin, autoSpeakHindi, appLanguage) {
+    // Admin-Only Periodic Real API Poll (YouTube Data API v3 + TikTok Open API):
+    // Updates cached stats silently without speaking unprompted.
+    LaunchedEffect(accessStatus.isAdmin) {
         if (!accessStatus.isAdmin) return@LaunchedEffect
         while (true) {
             delay(90_000L)
@@ -915,47 +889,9 @@ private fun ZaraMainExperience(
             val ytKey = preferences.adminYoutubeApiKeyFlow.first()
             val ttToken = preferences.adminTiktokAccessTokenFlow.first()
             if ((ytChannels.isNotEmpty() && ytKey.isNotBlank()) || (ttAccounts.isNotEmpty() && ttToken.isNotBlank())) {
-                val prevList = CreatorSocialTracker.parseStatsList(preferences.socialStatsCacheJsonFlow.first())
-                val prevMap = prevList.associateBy { "${it.platform}:${it.accountKey}" }
                 val freshList = mutableListOf<SocialAccountStats>()
                 ytChannels.forEach { ch -> freshList.add(CreatorSocialTracker.fetchYouTubeStats(ch, ytKey)) }
                 ttAccounts.forEach { tt -> freshList.add(CreatorSocialTracker.fetchTikTokStats(tt, ttToken)) }
-
-                freshList.forEach { cur ->
-                    val old = prevMap["${cur.platform}:${cur.accountKey}"]
-                    if (old != null && autoSpeakHindi && !accessStatus.isTrialExpired) {
-                        val newSubs = cur.followersOrSubs ?: 0L
-                        val oldSubs = old.followersOrSubs ?: 0L
-                        val newViews = cur.latestVideoViews ?: cur.totalViews ?: 0L
-                        val oldViews = old.latestVideoViews ?: old.totalViews ?: 0L
-                        val newLikes = cur.latestVideoLikes ?: cur.totalLikes ?: 0L
-                        val oldLikes = old.latestVideoLikes ?: old.totalLikes ?: 0L
-
-                        if (newSubs > oldSubs && oldSubs > 0L) {
-                            val diff = newSubs - oldSubs
-                            val msg = when (appLanguage.lowercase()) {
-                                "en" -> "${cur.displayTitle} gained $diff new ${if (cur.platform == "youtube") "subscribers" else "followers"}, total $newSubs."
-                                "hi" -> "${cur.displayTitle} पर $diff नए ${if (cur.platform == "youtube") "सब्सक्राइबर" else "फॉलोअर"} आए, कुल $newSubs हो गए।"
-                                else -> "${cur.displayTitle} অ্যাকাউন্টে $diff জন নতুন ${if (cur.platform == "youtube") "সাবস্ক্রাইবার" else "ফলোয়ার"} বেড়েছে, মোট $newSubs।"
-                            }
-                            voiceController.speakHindi(msg)
-                        } else if (newLikes > oldLikes && oldLikes > 0L) {
-                            val msg = when (appLanguage.lowercase()) {
-                                "en" -> "New likes on ${cur.displayTitle}, total $newLikes likes."
-                                "hi" -> "${cur.displayTitle} पर नए लाइक आए हैं, कुल $newLikes लाइक।"
-                                else -> "${cur.displayTitle}-এ নতুন লাইক এসেছে, মোট লাইক $newLikes।"
-                            }
-                            voiceController.speakHindi(msg)
-                        } else if (newViews > oldViews && oldViews > 0L) {
-                            val msg = when (appLanguage.lowercase()) {
-                                "en" -> "${cur.displayTitle} video views reached $newViews."
-                                "hi" -> "${cur.displayTitle} के वीडियो व्यूज़ $newViews हो गए हैं।"
-                                else -> "${cur.displayTitle}-এর ভিডিও ভিউ বেড়ে $newViews হয়েছে।"
-                            }
-                            voiceController.speakHindi(msg)
-                        }
-                    }
-                }
                 preferences.saveSocialStatsCacheJson(CreatorSocialTracker.serializeStatsList(freshList))
             }
         }
@@ -1927,7 +1863,11 @@ private fun ZaraMainExperience(
                                 },
                                 onAdminUnlocked = {
                                     onSetReopenAdminAfterAuth(false)
-                                    currentRoute = ZaraRoute.ADMIN_PANEL
+                                    mainViewModel.refreshAdminStatus { ok ->
+                                        if (ok) {
+                                            currentRoute = ZaraRoute.ADMIN_PANEL
+                                        }
+                                    }
                                 },
                                 onSignOutAndRetry = {
                                     onSetReopenAdminAfterAuth(true)

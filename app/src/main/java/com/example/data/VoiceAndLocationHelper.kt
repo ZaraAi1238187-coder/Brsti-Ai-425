@@ -236,6 +236,30 @@ class HindiVoiceController(context: Context) {
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
+    @Volatile
+    private var lastSpeakFinishedAtMs: Long = 0L
+
+    fun isInPostSpeechCooldown(minCooldownMs: Long = 600L): Boolean {
+        if (_isSpeaking.value) return true
+        val ended = lastSpeakFinishedAtMs
+        if (ended <= 0L) return false
+        val elapsed = System.currentTimeMillis() - ended
+        return elapsed in 0L until minCooldownMs
+    }
+
+    fun remainingPostSpeechCooldownMs(minCooldownMs: Long = 600L): Long {
+        if (_isSpeaking.value) return minCooldownMs
+        val ended = lastSpeakFinishedAtMs
+        if (ended <= 0L) return 0L
+        return (minCooldownMs - (System.currentTimeMillis() - ended)).coerceAtLeast(0L)
+    }
+
+    private fun markSpeechFinished() {
+        lastSpeakFinishedAtMs = System.currentTimeMillis()
+        _isSpeaking.value = false
+        ZaraLiveVoiceSync.setSpeaking(false)
+    }
+
     fun configureGeminiApiKey(apiKey: String) {
         userGeminiApiKey = apiKey.trim()
     }
@@ -317,19 +341,16 @@ class HindiVoiceController(context: Context) {
                 }
 
                 override fun onDone(utteranceId: String?) {
-                    _isSpeaking.value = false
-                    ZaraLiveVoiceSync.setSpeaking(false)
+                    markSpeechFinished()
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
-                    _isSpeaking.value = false
-                    ZaraLiveVoiceSync.setSpeaking(false)
+                    markSpeechFinished()
                 }
 
                 override fun onError(utteranceId: String?, errorCode: Int) {
-                    _isSpeaking.value = false
-                    ZaraLiveVoiceSync.setSpeaking(false)
+                    markSpeechFinished()
                 }
             })
             ttsReady = true
@@ -680,7 +701,7 @@ class HindiVoiceController(context: Context) {
                 }
             }
             var played = false
-            // Priority 1: Real ElevenLabs Female Voice (when configured & online)
+            // Priority 1: Real ElevenLabs Streaming Female Voice (locked voice, fast Bengali flash model)
             if (onlineNow && elevenLabsClient.isConfigured()) {
                 played = elevenLabsClient.speakWithNanachan(
                     text = sanitized,
@@ -689,15 +710,19 @@ class HindiVoiceController(context: Context) {
                         ZaraLiveVoiceSync.setSpeaking(true)
                     },
                     onFinished = {
-                        _isSpeaking.value = false
-                        ZaraLiveVoiceSync.setSpeaking(false)
+                        markSpeechFinished()
                     }
                 )
                 if (played) {
-                    Log.d(VOICE_TAG, "Voice engine played: ElevenLabs")
+                    Log.d(VOICE_TAG, "Voice engine played: ElevenLabs Streaming")
+                } else {
+                    Log.e(
+                        VOICE_TAG,
+                        "ElevenLabs failed (${elevenLabsClient.lastFailureReason}); falling back cleanly to Gemini neural voice"
+                    )
                 }
             }
-            // Priority 2: Built-in Studio Neural Female Voice (uses personal user Gemini Key first when present, else Firebase AI Logic; plays cached clips OFFLINE!)
+            // Priority 2: Built-in Studio Neural Female Voice (fallback if ElevenLabs unavailable/quota exhausted)
             if (!played) {
                 played = geminiVoiceClient.speakExpressive(
                     text = sanitized,
@@ -710,15 +735,14 @@ class HindiVoiceController(context: Context) {
                         ZaraLiveVoiceSync.setSpeaking(true)
                     },
                     onFinished = {
-                        _isSpeaking.value = false
-                        ZaraLiveVoiceSync.setSpeaking(false)
+                        markSpeechFinished()
                     }
                 )
                 if (played) {
                     Log.d(VOICE_TAG, "Voice engine played: Gemini Neural Live (${activePreset.key})")
                 }
             }
-            // Priority 3: Strictly Female On-Device Android TTS (100% OFFLINE & KEYLESS safe, ZERO male voices!)
+            // Priority 3: Strictly Female On-Device Android TTS (offline & keyless safe)
             if (!played) {
                 Log.w(VOICE_TAG, "Falling back to offline Android TTS (online=$onlineNow, hasKey=${effectiveGeminiKey.isNotBlank()}, reason=${geminiVoiceClient.lastFailureReason})")
                 speakViaAndroidTts(sanitized)
@@ -935,8 +959,7 @@ class HindiVoiceController(context: Context) {
         pendingUtterance = null
         currentUtteranceText = ""
         tts?.stop()
-        _isSpeaking.value = false
-        ZaraLiveVoiceSync.setSpeaking(false)
+        markSpeechFinished()
     }
 
     fun release() {
@@ -1031,8 +1054,9 @@ class HindiSpeechInputController(context: Context) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 250L)
             if (!ZaraOfflineBrain.isInternetAvailable(appContext)) {
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }

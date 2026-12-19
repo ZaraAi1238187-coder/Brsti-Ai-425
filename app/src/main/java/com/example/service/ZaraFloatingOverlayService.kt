@@ -463,7 +463,8 @@ class ZaraFloatingOverlayService : Service() {
         // When Zara is sleeping on screen OR app is in background, keep listening for "Zara" wake-word!
         val ttsBusy = voiceController?.isSpeaking?.value == true
         val elapsedSinceSpeak = System.currentTimeMillis() - lastSpeakEndedAtMs
-        val inEchoCooldown = lastSpeakEndedAtMs > 0L && elapsedSinceSpeak in 0L..549L
+        val inEchoCooldown = (voiceController?.isInPostSpeechCooldown(600L) == true) ||
+            (lastSpeakEndedAtMs > 0L && elapsedSinceSpeak in 0L..599L)
         val yieldForActiveForeground = foregroundAppVisible && !foregroundCharacterSleeping
         if (yieldForActiveForeground || foregroundMicBusy || ttsBusy || inEchoCooldown || isProcessingCommand || isVerifyingGuardian) {
             if (ttsBusy) {
@@ -472,7 +473,11 @@ class ZaraFloatingOverlayService : Service() {
             if (isRecognizerListening) {
                 resetRecognizer()
             }
-            val nextDelay = if (inEchoCooldown) (550L - elapsedSinceSpeak).coerceAtLeast(180L) else 650L
+            val nextDelay = if (inEchoCooldown) {
+                val remCtrl = voiceController?.remainingPostSpeechCooldownMs(600L) ?: 0L
+                val remLocal = (600L - elapsedSinceSpeak).coerceAtLeast(0L)
+                maxOf(remCtrl, remLocal).coerceAtLeast(180L)
+            } else 650L
             scheduleWakeWordListen(nextDelay)
             return
         }
@@ -528,6 +533,9 @@ class ZaraFloatingOverlayService : Service() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 250L)
                 if (!ZaraOfflineBrain.isInternetAvailable(this@ZaraFloatingOverlayService)) {
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 }
@@ -622,9 +630,9 @@ class ZaraFloatingOverlayService : Service() {
         val containsWakeWord = wakeTokens.any { it in lower }
         val inFollowUpWindow = awaitingFollowUpCommand && System.currentTimeMillis() < followUpExpiresAtMs
         val guardianNoWakeWord = voiceGuardianEnabled && VoiceGuardianEngine.isProfileEnrolled(voiceGuardianProfile)
-        val directCompanionMode = !foregroundCharacterSleeping && wakeWordEnabled
 
-        if (!containsWakeWord && !inFollowUpWindow && !guardianNoWakeWord && !directCompanionMode) {
+        // Never self-trigger on background noise/TV/music — require wake word, active follow-up window, or verified Voice Guardian speaker!
+        if (!containsWakeWord && !inFollowUpWindow && !guardianNoWakeWord) {
             scheduleWakeWordListen(450L)
             return
         }
@@ -750,6 +758,7 @@ class ZaraFloatingOverlayService : Service() {
             }
             val hasUserKey = userKey.length >= 16
             com.example.firebase.ensureFirebaseSafe(applicationContext)
+            val savedUserName = runCatching { prefs?.userDisplayNameFlow?.first().orEmpty().trim() }.getOrDefault("")
             val taughtNotes = runCatching { prefs?.taughtKnowledgeNotesFlow?.first().orEmpty() }.getOrDefault("")
             val taughtQaJson = runCatching { prefs?.taughtQaJsonFlow?.first().orEmpty() }.getOrDefault("[]")
             try {
@@ -761,6 +770,7 @@ class ZaraFloatingOverlayService : Service() {
                         userApiKey = userKey,
                         languageCode = languageCode,
                         girlfriendMode = girlfriendMode,
+                        userDisplayName = savedUserName,
                         taughtKnowledgeNotes = taughtNotes,
                         taughtQaJson = taughtQaJson,
                         onChunk = {}

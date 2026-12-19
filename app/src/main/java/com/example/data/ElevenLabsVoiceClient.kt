@@ -2,23 +2,19 @@ package com.example.data
 
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.MediaPlayer
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.util.Log
 import com.example.BuildConfig
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
-import kotlin.math.sin
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.sqrt
 
 private const val EL_TAG = "ElevenLabsVoice"
 
@@ -34,25 +30,24 @@ data class ElevenLabsFemaleVoice(
 )
 
 /**
- * Real ElevenLabs Text-to-Speech client strictly locked to FEMALE voices ONLY.
- * - Filters /v1/voices strictly by female gender & excludes all male voice names/labels.
- * - Supports ALL curated real ElevenLabs female voices (Nanachan, Aria, Bella, Charlotte,
- *   Jessica, Rachel, Sarah, Lily, Alice, Matilda, Elli, Laura, Gigi, Grace, Serena, etc.).
- * - Uses `eleven_multilingual_v2` for silky, natural, expressive Hindi / Bengali / English speech.
- * - Cleanly returns `false` when unconfigured so HindiVoiceController seamlessly uses
- *   built-in Firebase AI Logic Studio Neural Female Voice + strict female Android TTS
- *   with ZERO API keys required.
+ * Real-time Streaming ElevenLabs Text-to-Speech client strictly locked to FEMALE voices ONLY.
+ * - Uses `/v1/text-to-speech/{voice_id}/stream?output_format=pcm_24000` with `AudioTrack`
+ *   so audio starts playing IMMEDIATELY as the first chunk arrives (zero full-file wait!).
+ * - Prefers fast Bengali-supporting model `eleven_flash_v2_5` (falls back to `eleven_turbo_v2_5`
+ *   then `eleven_multilingual_v2` only if the account/model requires it).
+ * - Process-wide voice lock keeps EVERY reply strictly in the exact same configured ElevenLabs voice.
+ * - Drives true real-time RMS lip-sync straight from the streamed PCM samples.
+ * - Logs clear errors and returns `false` on failure/quota so HindiVoiceController falls back cleanly
+ *   to Gemini Neural Voice without freezing or crashing.
  */
 class ElevenLabsVoiceClient(context: Context) {
     private val appContext = context.applicationContext
-    private var mediaPlayer: MediaPlayer? = null
-    private val lipSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    @Volatile
-    private var lipSyncJob: Job? = null
-    private val cachedVoiceIdsByKeyword = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     @Volatile
-    private var cachedFemaleCatalog: List<ElevenLabsFemaleVoice> = emptyList()
+    private var activeTrack: AudioTrack? = null
+
+    @Volatile
+    private var stopRequested: Boolean = false
 
     @Volatile
     var runtimeApiKey: String = ""
@@ -63,8 +58,19 @@ class ElevenLabsVoiceClient(context: Context) {
     @Volatile
     var preferredVoiceKeyword: String = "nanachan"
 
+    @Volatile
+    var lastFailureReason: String = ""
+        private set
+
+    @Volatile
+    private var cachedFemaleCatalog: List<ElevenLabsFemaleVoice> = emptyList()
+
     companion object {
-        // Explicit male voice name blocklist (all standard ElevenLabs male voices & common male keywords)
+        private const val STREAM_SAMPLE_RATE = 24_000
+
+        // Process-wide session lock so MainActivity, Overlay, Notification & Call services stay on ONE voice!
+        private val lockedVoiceIdsByKeyword = ConcurrentHashMap<String, String>()
+
         private val BLOCKED_MALE_NAMES = setOf(
             "adam", "antoni", "arnold", "bill", "brian", "callum", "charlie", "chris",
             "clyde", "daniel", "dave", "drew", "eric", "ethan", "fin", "george",
@@ -75,19 +81,17 @@ class ElevenLabsVoiceClient(context: Context) {
             "man", "boy", "guy", "male", "masculine", "baritone", "deep male"
         )
 
-        // Official ElevenLabs verified real female voice IDs (fallback when library lookup is unavailable)
         private val VERIFIED_FEMALE_FALLBACK_IDS: Map<String, String> = mapOf(
-            "nanachan" to "EXAVITQu4vr4xnSDxMaL", // Sarah / Soft warm female fallback if Nanachan not in account
-            "aria" to "9BWtsMINqrJLrRacOk9x",     // Aria — expressive warm female
-            "bella" to "EXAVITQu4vr4xnSDxMaL",    // Sarah/Bella — soft sweet female
-            "charlotte" to "XB0fDUnXU5powFXDhCwa",// Charlotte — calm velvety female
-            "jessica" to "cgSgspJ2msm6clMCkdW9",  // Jessica — bright expressive female
-            "rachel" to "21m00Tcm4TlvDq8ikWAM",   // Rachel — clear poised female
-            "lily" to "pFZP5JQG7iQjIQuC4Bku",     // Lily — gentle romantic female
-            "alice" to "Xb7hH8MSUJpSbSDYk0k2"     // Alice — sweet confident female
+            "nanachan" to "EXAVITQu4vr4xnSDxMaL",
+            "aria" to "9BWtsMINqrJLrRacOk9x",
+            "bella" to "EXAVITQu4vr4xnSDxMaL",
+            "charlotte" to "XB0fDUnXU5powFXDhCwa",
+            "jessica" to "cgSgspJ2msm6clMCkdW9",
+            "rachel" to "21m00Tcm4TlvDq8ikWAM",
+            "lily" to "pFZP5JQG7iQjIQuC4Bku",
+            "alice" to "Xb7hH8MSUJpSbSDYk0k2"
         )
 
-        // Complete curated catalog of official ElevenLabs real female voices (100% female — ZERO male voices)
         val CURATED_ELEVENLABS_FEMALE_VOICES: List<ElevenLabsFemaleVoice> = listOf(
             ElevenLabsFemaleVoice("EXAVITQu4vr4xnSDxMaL", "Sarah (Soft Romantic)", "Soft, silky, warm real female voice", "Multilingual"),
             ElevenLabsFemaleVoice("9BWtsMINqrJLrRacOk9x", "Aria (Sweet & Expressive)", "Warm gentle breathy cute female voice", "Multilingual"),
@@ -123,7 +127,6 @@ class ElevenLabsVoiceClient(context: Context) {
             val nameTokens = lowerName.split(Regex("[^a-z]+")).filter { it.isNotBlank() }
             if (nameTokens.any { it in BLOCKED_MALE_NAMES }) return false
 
-            // Accept explicitly female-labeled voices, OR known female names when gender label is empty
             if (g == "female" || g == "woman" || g == "girl") return true
             val knownFemaleHints = listOf(
                 "nana", "nanachan", "aria", "bella", "charlotte", "jessica", "rachel",
@@ -148,10 +151,6 @@ class ElevenLabsVoiceClient(context: Context) {
 
     fun isConfigured(): Boolean = resolveApiKey().length >= 16
 
-    /**
-     * Fetches ALL real female voices from the connected ElevenLabs account (strictly zero male voices),
-     * merged with the verified 20-voice ElevenLabs female catalog so User Settings ALWAYS shows all female voices.
-     */
     suspend fun fetchRealFemaleVoices(): List<ElevenLabsFemaleVoice> = withContext(Dispatchers.IO) {
         val apiKey = resolveApiKey()
         if (apiKey.length >= 16 && ZaraOfflineBrain.isInternetAvailable(appContext)) {
@@ -176,8 +175,8 @@ class ElevenLabsVoiceClient(context: Context) {
             val url = URL("https://api.elevenlabs.io/v1/voices")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 8_000
-                readTimeout = 8_000
+                connectTimeout = 6_000
+                readTimeout = 6_000
                 setRequestProperty("xi-api-key", apiKey)
             }
             try {
@@ -211,6 +210,8 @@ class ElevenLabsVoiceClient(context: Context) {
                         }
                         return females
                     }
+                } else {
+                    Log.e(EL_TAG, "Voice catalog HTTP ${conn.responseCode}")
                 }
             } finally {
                 conn.disconnect()
@@ -221,37 +222,59 @@ class ElevenLabsVoiceClient(context: Context) {
         return emptyList()
     }
 
+    /**
+     * Streams speech directly from ElevenLabs `/stream?output_format=pcm_24000` into `AudioTrack`.
+     * Playback starts as soon as the first chunk arrives — returns `true` when playback started
+     * and finished cleanly, or `false` on error/quota so caller falls back cleanly to Gemini.
+     */
     suspend fun speakWithNanachan(
         text: String,
         onStarted: () -> Unit,
         onFinished: () -> Unit
     ): Boolean {
         val apiKey = resolveApiKey()
-        if (apiKey.length < 16 || text.isBlank()) return false
+        if (apiKey.length < 16 || text.isBlank()) {
+            lastFailureReason = if (apiKey.length < 16) "API key missing" else "Empty text"
+            return false
+        }
 
-        val audioFile = withContext(Dispatchers.IO) {
+        stopPlayback()
+        stopRequested = false
+        lastFailureReason = ""
+
+        return withContext(Dispatchers.IO) {
+            val voiceId = resolveStrictFemaleVoiceId(apiKey)
+            if (voiceId.isNullOrBlank()) {
+                lastFailureReason = "No female voice ID resolved"
+                Log.e(EL_TAG, lastFailureReason)
+                return@withContext false
+            }
+
+            // Fast Bengali-supporting streaming model first, then safe fallbacks
+            val modelsToTry = listOf(
+                "eleven_flash_v2_5",
+                "eleven_turbo_v2_5",
+                "eleven_multilingual_v2"
+            )
+            val streamUrl = URL(
+                "https://api.elevenlabs.io/v1/text-to-speech/$voiceId/stream?output_format=pcm_24000&optimize_streaming_latency=3"
+            )
+
+            var playedAnyAudio = false
+            var startedNotified = false
+            var track: AudioTrack? = null
+
             try {
-                val voiceId = resolveStrictFemaleVoiceId(apiKey) ?: return@withContext null
-                val hash = "${voiceId}_${text}".hashCode().toUInt().toString(16)
-                val cacheDir = File(appContext.cacheDir, "zara_el_tts").apply { mkdirs() }
-                val outFile = File(cacheDir, "clip_$hash.mp3")
-                if (outFile.exists() && outFile.length() > 512L) {
-                    return@withContext outFile
-                }
-
-                val url = URL("https://api.elevenlabs.io/v1/text-to-speech/$voiceId?output_format=mp3_44100_128")
-                val modelsToTry = listOf("eleven_multilingual_v2", "eleven_flash_v2_5", "eleven_turbo_v2_5")
-                var generatedFile: File? = null
-
                 for (modelId in modelsToTry) {
-                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                    if (stopRequested) return@withContext playedAnyAudio
+                    val conn = (streamUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
-                        connectTimeout = 12_000
-                        readTimeout = 20_000
+                        connectTimeout = 6_000
+                        readTimeout = 18_000
                         doOutput = true
                         setRequestProperty("xi-api-key", apiKey)
                         setRequestProperty("Content-Type", "application/json")
-                        setRequestProperty("Accept", "audio/mpeg")
+                        setRequestProperty("Accept", "application/octet-stream")
                     }
 
                     val payload = JSONObject().apply {
@@ -260,9 +283,10 @@ class ElevenLabsVoiceClient(context: Context) {
                         put(
                             "voice_settings",
                             JSONObject().apply {
-                                put("stability", 0.42)
+                                put("stability", 0.45)
                                 put("similarity_boost", 0.85)
-                                put("style", 0.44)
+                                put("style", 0.35)
+                                put("speed", 0.96)
                                 put("use_speaker_boost", true)
                             }
                         )
@@ -274,94 +298,160 @@ class ElevenLabsVoiceClient(context: Context) {
                         if (code !in 200..299) {
                             val errBody = runCatching {
                                 conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                            }.getOrNull().orEmpty().take(200)
-                            Log.w(EL_TAG, "ElevenLabs TTS ($modelId) HTTP $code: $errBody")
-                            if (code == 401 || code == 403) break
+                            }.getOrNull().orEmpty().take(240)
+                            lastFailureReason = "ElevenLabs HTTP $code ($modelId): $errBody"
+                            Log.e(EL_TAG, lastFailureReason)
+                            // Quota / Auth / Forbidden: stop immediately so we fall back cleanly to Gemini
+                            if (code == 401 || code == 402 || code == 403 || code == 429) {
+                                return@withContext false
+                            }
                             continue
                         }
+
+                        val minBuf = AudioTrack.getMinBufferSize(
+                            STREAM_SAMPLE_RATE,
+                            AudioFormat.CHANNEL_OUT_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT
+                        ).coerceAtLeast(4096)
+
+                        val audioTrack = AudioTrack.Builder()
+                            .setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build()
+                            )
+                            .setAudioFormat(
+                                AudioFormat.Builder()
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setSampleRate(STREAM_SAMPLE_RATE)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                    .build()
+                            )
+                            .setBufferSizeInBytes(minBuf * 2)
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .build()
+
+                        if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
+                            audioTrack.release()
+                            lastFailureReason = "AudioTrack init failed"
+                            Log.e(EL_TAG, lastFailureReason)
+                            return@withContext false
+                        }
+
+                        track = audioTrack
+                        activeTrack = audioTrack
+
+                        val buffer = ByteArray(4096)
+                        var carryByte: Byte? = null
                         conn.inputStream.use { input ->
-                            outFile.outputStream().use { output ->
-                                input.copyTo(output)
+                            while (!stopRequested) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+
+                                // Ensure even 16-bit PCM byte alignment across HTTP chunk boundaries
+                                val chunk: ByteArray
+                                if (carryByte != null) {
+                                    val combined = ByteArray(read + 1)
+                                    combined[0] = carryByte!!
+                                    System.arraycopy(buffer, 0, combined, 1, read)
+                                    chunk = combined
+                                    carryByte = null
+                                } else {
+                                    chunk = buffer.copyOf(read)
+                                }
+
+                                val usableLen = if (chunk.size % 2 == 1) {
+                                    carryByte = chunk.last()
+                                    chunk.size - 1
+                                } else {
+                                    chunk.size
+                                }
+                                if (usableLen <= 0) continue
+
+                                if (!startedNotified) {
+                                    startedNotified = true
+                                    audioTrack.play()
+                                    withContext(Dispatchers.Main) { onStarted() }
+                                }
+                                playedAnyAudio = true
+                                updateLipSyncFromPcm(chunk, usableLen)
+                                audioTrack.write(chunk, 0, usableLen)
                             }
                         }
-                        if (outFile.length() > 512L) {
-                            generatedFile = outFile
+
+                        if (playedAnyAudio) {
+                            Log.d(EL_TAG, "Streamed ElevenLabs voice=$voiceId model=$modelId")
                             break
                         }
                     } finally {
                         conn.disconnect()
                     }
                 }
-                generatedFile
+                playedAnyAudio
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.w(EL_TAG, "ElevenLabs synthesis failed: ${e.message}")
-                null
-            }
-        } ?: return false
-
-        return withContext(Dispatchers.Main) {
-            try {
-                stopPlayback()
-                val player = MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
-                    setVolume(1.0f, 1.0f)
-                    setDataSource(audioFile.absolutePath)
-                    setOnCompletionListener {
-                        stopLipSync()
-                        ZaraLiveVoiceSync.onAudioAmplitude(0f, 0.25f)
-                        onFinished()
-                    }
-                    setOnErrorListener { _, _, _ ->
-                        stopLipSync()
-                        ZaraLiveVoiceSync.onAudioAmplitude(0f, 0.25f)
-                        onFinished()
-                        true
-                    }
-                    setOnPreparedListener { mp ->
-                        onStarted()
-                        mp.start()
-                        startLipSync(mp)
-                    }
-                    prepareAsync()
-                }
-                mediaPlayer = player
-                true
-            } catch (e: Exception) {
-                Log.w(EL_TAG, "ElevenLabs MediaPlayer error: ${e.message}")
-                stopLipSync()
+                lastFailureReason = "ElevenLabs stream error: ${e.message}"
+                Log.e(EL_TAG, lastFailureReason, e)
+                playedAnyAudio
+            } finally {
                 ZaraLiveVoiceSync.onAudioAmplitude(0f, 0.25f)
-                onFinished()
-                false
+                runCatching { track?.stop() }
+                runCatching { track?.release() }
+                if (activeTrack === track) {
+                    activeTrack = null
+                }
+                if (startedNotified) {
+                    withContext(Dispatchers.Main) { onFinished() }
+                }
             }
         }
     }
 
+    private fun updateLipSyncFromPcm(pcmBytes: ByteArray, length: Int) {
+        val sampleCount = length / 2
+        if (sampleCount <= 0) return
+        var sumSq = 0.0
+        var i = 0
+        while (i + 1 < length) {
+            val lo = pcmBytes[i].toInt() and 0xFF
+            val hi = pcmBytes[i + 1].toInt()
+            val sample = ((hi shl 8) or lo).toShort() / 32768.0
+            sumSq += sample * sample
+            i += 2
+        }
+        val rms = sqrt(sumSq / sampleCount).toFloat()
+        val openNorm = (rms * 4.8f).coerceIn(0f, 0.95f)
+        val roundNorm = (0.20f + rms * 2.2f).coerceIn(0.18f, 0.85f)
+        ZaraLiveVoiceSync.onAudioAmplitude(openNorm, roundNorm)
+    }
+
     private fun resolveStrictFemaleVoiceId(apiKey: String): String? {
         val rawKeyword = preferredVoiceKeyword.trim()
-        // If user directly picked a real ElevenLabs voice_id from the female list (prefix "el:")
         if (rawKeyword.startsWith("el:")) {
             val directId = rawKeyword.removePrefix("el:").trim()
             if (directId.isNotBlank()) return directId
         }
 
         val keyword = rawKeyword.lowercase(Locale.ROOT).ifBlank { "nanachan" }
-        cachedVoiceIdsByKeyword[keyword]?.let { return it }
+        // Keep EVERY reply locked to the exact same ElevenLabs voice across the entire process!
+        lockedVoiceIdsByKeyword[keyword]?.let { return it }
+
+        val explicit = runtimeVoiceId.trim()
+        if (explicit.isNotEmpty() && keyword == "nanachan") {
+            lockedVoiceIdsByKeyword[keyword] = explicit
+            return explicit
+        }
 
         val females = cachedFemaleCatalog.ifEmpty { loadFemaleCatalogFromApi(apiKey) }
         if (females.isNotEmpty()) {
-            // Exact keyword match first (e.g., nanachan, aria, bella, charlotte, jessica, rachel, lily, alice)
             val directMatch = females.firstOrNull { it.name.contains(keyword, ignoreCase = true) }
             if (directMatch != null) {
-                cachedVoiceIdsByKeyword[keyword] = directMatch.voiceId
+                lockedVoiceIdsByKeyword[keyword] = directMatch.voiceId
                 return directMatch.voiceId
             }
 
-            // Deterministic distinct female voice slot per preset so every preset sounds uniquely female
             val slotIndex = when (keyword) {
                 "nanachan" -> 0
                 "aria" -> 1
@@ -374,53 +464,28 @@ class ElevenLabsVoiceClient(context: Context) {
                 else -> 0
             }
             val chosen = females[slotIndex % females.size].voiceId
-            cachedVoiceIdsByKeyword[keyword] = chosen
+            lockedVoiceIdsByKeyword[keyword] = chosen
             return chosen
         }
 
-        val explicit = runtimeVoiceId.trim()
-        if (explicit.isNotEmpty() && keyword == "nanachan" && CURATED_ELEVENLABS_FEMALE_VOICES.any { it.voiceId == explicit }) {
-            return explicit
+        val fallback = VERIFIED_FEMALE_FALLBACK_IDS[keyword] ?: VERIFIED_FEMALE_FALLBACK_IDS["aria"]
+        if (!fallback.isNullOrBlank()) {
+            lockedVoiceIdsByKeyword[keyword] = fallback
         }
-
-        // Safe verified official ElevenLabs female voice fallback (never male!)
-        return VERIFIED_FEMALE_FALLBACK_IDS[keyword] ?: VERIFIED_FEMALE_FALLBACK_IDS["aria"]
-    }
-
-    private fun startLipSync(player: MediaPlayer) {
-        stopLipSync()
-        lipSyncJob = lipSyncScope.launch {
-            var phase = 0f
-            while (isActive) {
-                val playing = runCatching { player.isPlaying }.getOrDefault(false)
-                if (!playing) break
-                phase += 0.55f
-                val amp = (0.35f + 0.50f * kotlin.math.abs(sin(phase))).coerceIn(0.18f, 0.92f)
-                val round = (0.24f + 0.42f * kotlin.math.abs(sin(phase * 0.7f))).coerceIn(0.15f, 0.85f)
-                ZaraLiveVoiceSync.onAudioAmplitude(amp, round)
-                delay(75L)
-            }
-            ZaraLiveVoiceSync.onAudioAmplitude(0f, 0.25f)
-        }
-    }
-
-    private fun stopLipSync() {
-        lipSyncJob?.cancel()
-        lipSyncJob = null
+        return fallback
     }
 
     fun stopPlayback() {
-        stopLipSync()
+        stopRequested = true
         ZaraLiveVoiceSync.onAudioAmplitude(0f, 0.25f)
-        try {
-            mediaPlayer?.stop()
-        } catch (_: Exception) {
+        val t = activeTrack
+        activeTrack = null
+        if (t != null) {
+            runCatching { t.pause() }
+            runCatching { t.flush() }
+            runCatching { t.stop() }
+            runCatching { t.release() }
         }
-        try {
-            mediaPlayer?.release()
-        } catch (_: Exception) {
-        }
-        mediaPlayer = null
     }
 
     fun release() {

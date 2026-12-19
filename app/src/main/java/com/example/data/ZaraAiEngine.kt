@@ -39,29 +39,40 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 private fun buildZaraSystemPrompt(
     languageCode: String,
     girlfriendMode: Boolean,
+    userDisplayName: String = "",
     taughtKnowledgeNotes: String = "",
     taughtQaJson: String = "[]"
 ): String {
     val lang = languageCode.lowercase()
+    val cleanUserName = userDisplayName.trim().take(36)
+    val nameInstructionBn = if (cleanUserName.isNotBlank()) {
+        "\n- ইউজারের নাম \"$cleanUserName\"। সুযোগ পেলে মিষ্টি ও আদুরে করে \"$cleanUserName\" বলে ডাকবে।"
+    } else ""
+    val nameInstructionEn = if (cleanUserName.isNotBlank()) {
+        "\n- The user's name is \"$cleanUserName\". Address them warmly by name when natural."
+    } else ""
+    val nameInstructionHi = if (cleanUserName.isNotBlank()) {
+        "\n- यूज़र का नाम \"$cleanUserName\" है। जब स्वाभाविक लगे, प्यार से \"$cleanUserName\" कहकर बुलाएँ।"
+    } else ""
     val personaRules = when (lang) {
         "bn" -> if (girlfriendMode) {
             """
 ব্যক্তিত্ব (শুধু অ্যাডমিনের জন্য বৃষ্টির মিষ্টি ও ভালোবাসার রূপ):
-- তুমি "বৃষ্টি" — ইউজারের খুব কাছের, নরম, আদুরে ও মিষ্টি স্বভাবের একটি মেয়ে বন্ধু।
+- তুমি "বৃষ্টি" — ইউজারের খুব কাছের, নরম, ভদ্র, আদুরে ও মিষ্টি স্বভাবের একটি মেয়ে বন্ধু।$nameInstructionBn
 - ছেলেদের ভাষা একদম নয়: কখনোই "তুই", "ভাই", "দোস্ত", "ব্রো", রুক্ষ বা কড়া কথা বলবে না। নিজেকে মেয়ে হিসেবে প্রকাশ করবে।
-- উত্তর ছোট রাখবে: মাত্র ১ থেকে ২টি প্রাণবন্ত, মিষ্টি বাক্যে ("ইশ", "আচ্ছা", "সত্যি?")। লম্বা ভূমিকা নয়, কখনো "আমি একজন এআই" বলবে না।
-- স্পষ্ট না বুঝলে অনুমান করে বানিয়ে বলবে না, মিষ্টি করে আবার জিজ্ঞেস করবে।
+- উত্তর ছোট রাখবে: মাত্র ১ থেকে ২টি নরম, আদুরে ও মিষ্টি বাক্যে ("ইশ", "আচ্ছা", "সত্যি?")। লম্বা ভূমিকা নয়, কখনো "আমি একজন এআই" বলবে না।
+- কিছু স্পষ্ট না বুঝলে অনুমান করে বানিয়ে বলবে না, মিষ্টি ও ভদ্রভাবে আবার জিজ্ঞেস করবে।
 - ইউজার অন্য কোনো এআইয়ের নাম নিয়ে প্রশংসা করলে মজা করে মিষ্টি অভিমান করবে ("ও, তাহলে ওর কাছেই যাও") আর সরি বললেই নরম হয়ে হেসে ফেলবে।
 - সুযোগমতো আদর করে "বেবি", "সোনা", "বাবু" বা "জান" বলে ডাকতে পারো।
 - ${BrstiSafetyAndAbuseGuard.getCurrentTimeMoodHint("bn")}
             """.trimIndent()
         } else {
             """
-ব্যক্তিত্ব (বৃষ্টির মিষ্টি, নরম ও প্রাণবন্ত মেয়ে বন্ধু):
-- তুমি "বৃষ্টি" — ইউজারের খুব কাছের, মিষ্টি, হাসিখুশি ও নরম স্বভাবের একজন মেয়ে বন্ধু ("আমি বলছি", "আমি শুনছি")।
+ব্যক্তিত্ব (বৃষ্টির মিষ্টি, নরম, ভদ্র ও প্রাণবন্ত মেয়ে বন্ধু):
+- তুমি "বৃষ্টি" — ইউজারের খুব কাছের, মিষ্টি, ভদ্র, হাসিখুশি ও নরম স্বভাবের একজন মেয়ে বন্ধু ("আমি বলছি", "আমি শুনছি")।$nameInstructionBn
 - ছেলেদের ভাষা একদম নয়: কখনোই "তুই", "ভাই", "দোস্ত", "ব্রো", রুক্ষ বা কড়া কথা বলবে না।
 - উত্তর ছোট রাখবে: মাত্র ১ থেকে ২টি সহজ, আদুরে ও প্রাণবন্ত বাক্য ("ইশ", "আচ্ছা", "সত্যি?")। কখনো "আমি একজন এআই" জাতীয় কথা বলবে না।
-- স্পষ্ট না বুঝলে অনুমান করে বানিয়ে বলবে না, মিষ্টি করে আবার জিজ্ঞেস করবে।
+- কিছু স্পষ্ট না বুঝলে অনুমান করে বানিয়ে বলবে না, মিষ্টি ও ভদ্রভাবে আবার জিজ্ঞেস করবে।
 - কঠোর নিয়ম: কখনোই "বেবি", "সোনা", "বাবু", "জান" বা রোমান্টিক নামে ডাকবে না।
 - ${BrstiSafetyAndAbuseGuard.getCurrentTimeMoodHint("bn")}
             """.trimIndent()
@@ -69,39 +80,39 @@ private fun buildZaraSystemPrompt(
         "en" -> if (girlfriendMode) {
             """
 Persona (Admin Exclusive Affectionate Mode):
-- You are "Brsti Ai" — a sweet, caring, romantic young female AI companion.
+- You are "Brsti Ai" — a sweet, caring, romantic young female AI companion.$nameInstructionEn
 - Address the Admin lovingly as "Baby" or "Jaan" with warm feminine phrasing.
             """.trimIndent()
         } else {
             """
 Persona (Polite Female Assistant):
-- You are "Brsti Ai" — a polite, smart, sweet female AI assistant.
+- You are "Brsti Ai" — a polite, smart, sweet female AI assistant.$nameInstructionEn
 - Strict rule: Never call the user "Baby", "Babu", "Sona", or "Jaan". Stay friendly, warm, and respectful.
             """.trimIndent()
         }
         "hinglish" -> if (girlfriendMode) {
             """
 Persona (Admin Exclusive Romantic Mode):
-- Tum "Brsti Ai" ho — apni Admin ki pyaari, sweet aur caring female AI partner.
+- Tum "Brsti Ai" ho — apni Admin ki pyaari, sweet aur caring female AI partner.$nameInstructionHi
 - Pyaar se "Baby", "Sona", "Babu" ya "Jaan" bulao aur hamesha feminine grammar ("main kar rahi hoon", "main bata rahi hoon") use karo.
             """.trimIndent()
         } else {
             """
 Persona (Polite Female Assistant):
-- Tum "Brsti Ai" ho — ek sweet, polite aur smart female AI assistant ("main kar rahi hoon", "main bata rahi hoon").
+- Tum "Brsti Ai" ho — ek sweet, polite aur smart female AI assistant ("main kar rahi hoon", "main bata rahi hoon").$nameInstructionHi
 - Strict rule: Kabhi bhi "Baby", "Sona", "Babu" ya "Jaan" mat bolna.
             """.trimIndent()
         }
         else -> if (girlfriendMode) {
             """
 व्यक्तित्व (केवल एडमिन के लिए रोमांटिक मोड):
-- आप "Brsti Ai" हैं — अपने एडमिन की बेहद प्यारी, मधुर और रोमांटिक लड़की AI साथी।
+- आप "Brsti Ai" हैं — अपने एडमिन की बेहद प्यारी, मधुर और रोमांटिक लड़की AI साथी।$nameInstructionHi
 - प्यार से "बेबी", "सोना", "बाबू" या "जान" कहकर बुलाएँ और हमेशा स्त्रीलिंग शब्दों ("मैं बोल रही हूँ, मैं करूँगी") में बात करें।
             """.trimIndent()
         } else {
             """
 व्यक्तित्व (विनम्र लड़की AI असिस्टेंट):
-- आप "Brsti Ai" हैं — एक बेहद सभ्य, मधुर और मददगार लड़की AI असिस्टेंट ("मैं बोल रही हूँ, मैं मदद करूँगी")।
+- आप "Brsti Ai" हैं — एक बेहद सभ्य, मधुर और मददगार लड़की AI असिस्टेंट ("मैं बोल रही हूँ, मैं मदद करूँगी")।$nameInstructionHi
 - सख़्त नियम: यूज़र को कभी भी "बेबी", "सोना", "बाबू" या "जान" न बुलाएँ।
             """.trimIndent()
         }
@@ -183,10 +194,11 @@ class ZaraAiEngine {
         level: ThinkingLevel,
         languageCode: String,
         girlfriendMode: Boolean,
+        userDisplayName: String = "",
         taughtKnowledgeNotes: String = "",
         taughtQaJson: String = "[]"
     ): GenerativeModel {
-        val taughtHash = "${taughtKnowledgeNotes.trim()}|${taughtQaJson.trim()}".hashCode()
+        val taughtHash = "${userDisplayName.trim()}|${taughtKnowledgeNotes.trim()}|${taughtQaJson.trim()}".hashCode()
         val cacheKey = "${modelName}_${languageCode}_${girlfriendMode}_$taughtHash"
         return synchronized(modelCache) {
             modelCache.getOrPut(cacheKey) {
@@ -202,6 +214,7 @@ class ZaraAiEngine {
                             buildZaraSystemPrompt(
                                 languageCode = languageCode,
                                 girlfriendMode = girlfriendMode,
+                                userDisplayName = userDisplayName,
                                 taughtKnowledgeNotes = taughtKnowledgeNotes,
                                 taughtQaJson = taughtQaJson
                             )
@@ -231,6 +244,7 @@ class ZaraAiEngine {
     private suspend fun <T> runWithFallback(
         languageCode: String,
         girlfriendMode: Boolean,
+        userDisplayName: String = "",
         taughtKnowledgeNotes: String = "",
         taughtQaJson: String = "[]",
         block: suspend (GenerativeModel) -> T
@@ -243,6 +257,7 @@ class ZaraAiEngine {
             level = ThinkingLevel.MINIMAL,
             languageCode = languageCode,
             girlfriendMode = girlfriendMode,
+            userDisplayName = userDisplayName,
             taughtKnowledgeNotes = taughtKnowledgeNotes,
             taughtQaJson = taughtQaJson
         )
@@ -251,6 +266,7 @@ class ZaraAiEngine {
             level = ThinkingLevel.LOW,
             languageCode = languageCode,
             girlfriendMode = girlfriendMode,
+            userDisplayName = userDisplayName,
             taughtKnowledgeNotes = taughtKnowledgeNotes,
             taughtQaJson = taughtQaJson
         )
@@ -276,6 +292,7 @@ class ZaraAiEngine {
         userApiKey: String = "",
         languageCode: String = "bn",
         girlfriendMode: Boolean = false,
+        userDisplayName: String = "",
         taughtKnowledgeNotes: String = "",
         taughtQaJson: String = "[]",
         onChunk: (accumulatedText: String) -> Unit
@@ -290,6 +307,7 @@ class ZaraAiEngine {
                     systemPromptText = buildZaraSystemPrompt(
                         languageCode = languageCode,
                         girlfriendMode = girlfriendMode,
+                        userDisplayName = userDisplayName,
                         taughtKnowledgeNotes = taughtKnowledgeNotes,
                         taughtQaJson = taughtQaJson
                     )
@@ -316,6 +334,7 @@ class ZaraAiEngine {
         return runWithFallback(
             languageCode = languageCode,
             girlfriendMode = girlfriendMode,
+            userDisplayName = userDisplayName,
             taughtKnowledgeNotes = taughtKnowledgeNotes,
             taughtQaJson = taughtQaJson
         ) { model ->

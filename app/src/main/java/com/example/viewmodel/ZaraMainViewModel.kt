@@ -88,6 +88,22 @@ class ZaraMainViewModel(
         }
     }
 
+    fun refreshAdminStatus(onResult: ((Boolean) -> Unit)? = null) {
+        viewModelScope.launch {
+            val user = safeFirebaseAuth()?.currentUser
+            if (user != null) {
+                val adminOk = repository.checkIsAdmin(user)
+                _firebaseAdmin.value = adminOk
+                preferences.setVerifiedAdminUid(if (adminOk) user.uid else "")
+                onResult?.invoke(adminOk)
+            } else {
+                _firebaseAdmin.value = false
+                preferences.setVerifiedAdminUid("")
+                onResult?.invoke(false)
+            }
+        }
+    }
+
     val deviceSessionState: StateFlow<DeviceSession?> = repository.observeDeviceSession(stableDeviceId)
         .stateIn(
             scope = viewModelScope,
@@ -804,12 +820,14 @@ class ZaraMainViewModel(
             }
 
             try {
+                val savedName = userDisplayName.value.trim()
                 val reply = aiEngine.streamReply(
                     historyMessages = existingMessages,
                     userPrompt = enrichedPrompt,
                     userApiKey = activeUserGeminiKey,
                     languageCode = languageCode,
                     girlfriendMode = gfMode,
+                    userDisplayName = savedName,
                     taughtKnowledgeNotes = taughtNotes,
                     taughtQaJson = taughtQaJson,
                     onChunk = { accumulated ->
