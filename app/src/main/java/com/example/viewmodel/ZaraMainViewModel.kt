@@ -75,8 +75,7 @@ class ZaraMainViewModel(
     private val _firebaseAdmin = MutableStateFlow(
         safeFirebaseAuth()?.currentUser?.let { u ->
             u.uid == currentUserId &&
-                u.email?.equals(com.example.data.BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) == true &&
-                u.isEmailVerified
+                u.email?.equals(com.example.data.BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) == true
         } == true
     )
     val isAdmin: StateFlow<Boolean> = _firebaseAdmin.asStateFlow()

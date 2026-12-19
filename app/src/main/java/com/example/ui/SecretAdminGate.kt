@@ -111,7 +111,6 @@ fun SecretAdminGateScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
     var isSigningIn by remember { mutableStateOf(false) }
-    var needsEmailVerification by remember { mutableStateOf(false) }
 
     val firebaseAvailable = remember(context) {
         ensureFirebaseSafe(context) && safeFirebaseAuth() != null
@@ -121,13 +120,6 @@ fun SecretAdminGateScreen(
         if (isVerifiedAdmin) {
             onAdminUnlocked()
         }
-    }
-
-    LaunchedEffect(isSignedIn, currentSignedInEmail) {
-        val currentUser = safeFirebaseAuth()?.currentUser
-        needsEmailVerification = currentUser != null &&
-            currentUser.email?.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) == true &&
-            !currentUser.isEmailVerified
     }
 
     fun performEmailPasswordLogin() {
@@ -152,7 +144,6 @@ fun SecretAdminGateScreen(
         isSigningIn = true
         errorMessage = null
         infoMessage = null
-        needsEmailVerification = false
         onBeginAdminGoogleSignIn()
 
         scope.launch {
@@ -168,27 +159,21 @@ fun SecretAdminGateScreen(
                     errorMessage = "লগইন সফল হয়নি, আবার চেষ্টা করুন।"
                     return@launch
                 }
-                user.reload().await()
-                val refreshed = auth.currentUser ?: user
-                val isAdminEmail = refreshed.email?.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) == true
-                if (isAdminEmail && refreshed.isEmailVerified) {
+                val isAdminEmail = user.email?.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) == true
+                if (isAdminEmail) {
                     passwordInput = ""
                     onAdminUnlocked()
-                } else if (isAdminEmail && !refreshed.isEmailVerified) {
-                    needsEmailVerification = true
-                    errorMessage = "এই অ্যাডমিন ইমেইলটি এখনো ভেরিফাই করা হয়নি। নিচের বাটনে ট্যাপ করে ভেরিফিকেশন ইমেইল পাঠান ও ইমেইলে ক্লিক করার পর আবার চেক করুন।"
                 } else {
-                    // Check if user exists in /admins/{uid} before rejecting
                     val db = com.example.firebase.safeFirebaseFirestore(
                         context.getString(com.example.R.string.firestore_database_id)
                     )
                     val repo = com.example.data.ZaraFirestoreRepository(db, auth)
-                    val adminDocExists = repo.checkIsAdmin(refreshed)
+                    val adminDocExists = repo.checkIsAdmin(user)
                     if (adminDocExists) {
                         passwordInput = ""
                         onAdminUnlocked()
                     } else {
-                        errorMessage = "${refreshed.email.orEmpty()} অনুমোদিত অ্যাডমিন অ্যাকাউন্ট নয়।"
+                        errorMessage = "${user.email.orEmpty()} অনুমোদিত অ্যাডমিন অ্যাকাউন্ট নয়।"
                     }
                 }
             } catch (e: FirebaseAuthInvalidCredentialsException) {
@@ -436,83 +421,11 @@ fun SecretAdminGateScreen(
                             }
                         }
 
-                        if (needsEmailVerification) {
-                            OutlinedButton(
-                                onClick = {
-                                    val user = safeFirebaseAuth()?.currentUser ?: return@OutlinedButton
-                                    isSigningIn = true
-                                    scope.launch {
-                                        try {
-                                            user.sendEmailVerification().await()
-                                            errorMessage = null
-                                            infoMessage = "ভেরিফিকেশন ইমেইল পাঠানো হয়েছে। ইনবক্সে লিংকটি ক্লিক করে নিচের চেক বাটনে চাপুন।"
-                                        } catch (e: Exception) {
-                                            errorMessage = "ভেরিফিকেশন ইমেইল পাঠানো যায়নি: ${e.localizedMessage ?: "পরে চেষ্টা করুন।"}"
-                                        } finally {
-                                            isSigningIn = false
-                                        }
-                                    }
-                                },
-                                enabled = !isSigningIn,
-                                border = BorderStroke(1.dp, NeonCyan),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("secret_admin_send_verify_button")
-                            ) {
-                                Text(
-                                    text = "ভেরিফিকেশন ইমেইল পাঠান",
-                                    color = NeonCyan,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp
-                                )
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    val user = safeFirebaseAuth()?.currentUser ?: return@OutlinedButton
-                                    isSigningIn = true
-                                    scope.launch {
-                                        try {
-                                            user.reload().await()
-                                            if (user.isEmailVerified) {
-                                                errorMessage = null
-                                                infoMessage = "ইমেইল ভেরিফাই হয়েছে! অ্যাডমিন প্যানেল খুলছে..."
-                                                onAdminUnlocked()
-                                            } else {
-                                                errorMessage = "এখনো ইমেইল ভেরিফাই হয়নি। ইমেইল লিংক ক্লিক করার পর আবার চেষ্টা করুন।"
-                                            }
-                                        } catch (e: Exception) {
-                                            errorMessage = "চেক করা যায়নি: ${e.localizedMessage ?: "আবার চেষ্টা করুন।"}"
-                                        } finally {
-                                            isSigningIn = false
-                                        }
-                                    }
-                                },
-                                enabled = !isSigningIn,
-                                border = BorderStroke(1.dp, EmeraldPulse),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("secret_admin_refresh_verify_button")
-                            ) {
-                                Text(
-                                    text = "রিফ্রেশ ও যাচাই করুন",
-                                    color = EmeraldPulse,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp
-                                )
-                            }
-                        }
-
                         if (isSignedIn && !isVerifiedAdmin) {
                             OutlinedButton(
                                 onClick = {
                                     errorMessage = null
                                     infoMessage = null
-                                    needsEmailVerification = false
                                     onSignOutAndRetry()
                                 },
                                 border = BorderStroke(1.dp, ElectricViolet),

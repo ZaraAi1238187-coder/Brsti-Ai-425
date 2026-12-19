@@ -117,49 +117,70 @@ class ZaraPhoneControlAccessibilityService : AccessibilityService() {
             }
         }
 
+        private fun findScrollableNode(root: android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo? {
+            root ?: return null
+            if (root.isScrollable && root.isVisibleToUser) return root
+            for (i in 0 until root.childCount) {
+                val child = root.getChild(i) ?: continue
+                val found = findScrollableNode(child)
+                if (found != null) return found
+            }
+            return null
+        }
+
         /** Scrolls page DOWN (finger swipes upward from bottom to top) across ANY open app! */
         fun scrollDown(): Boolean {
             val svc = instanceRef?.get() ?: return false
-            return svc.performSwipeGesture(
+            val swiped = svc.performSwipeGesture(
                 startXFraction = 0.50f,
-                startYFraction = 0.76f,
+                startYFraction = 0.78f,
                 endXFraction = 0.50f,
-                endYFraction = 0.24f,
-                durationMs = 340L
+                endYFraction = 0.22f,
+                durationMs = 230L
             )
+            if (swiped) return true
+            return runCatching {
+                val scrollable = findScrollableNode(svc.rootInActiveWindow) ?: return false
+                scrollable.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+            }.getOrDefault(false)
         }
 
         /** Scrolls page UP (finger swipes downward from top to bottom) across ANY open app! */
         fun scrollUp(): Boolean {
             val svc = instanceRef?.get() ?: return false
-            return svc.performSwipeGesture(
+            val swiped = svc.performSwipeGesture(
                 startXFraction = 0.50f,
-                startYFraction = 0.26f,
+                startYFraction = 0.24f,
                 endXFraction = 0.50f,
-                endYFraction = 0.78f,
-                durationMs = 340L
+                endYFraction = 0.80f,
+                durationMs = 230L
             )
+            if (swiped) return true
+            return runCatching {
+                val scrollable = findScrollableNode(svc.rootInActiveWindow) ?: return false
+                scrollable.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+            }.getOrDefault(false)
         }
 
         fun swipeLeft(): Boolean {
             val svc = instanceRef?.get() ?: return false
             return svc.performSwipeGesture(
-                startXFraction = 0.82f,
+                startXFraction = 0.84f,
                 startYFraction = 0.50f,
-                endXFraction = 0.18f,
+                endXFraction = 0.16f,
                 endYFraction = 0.50f,
-                durationMs = 300L
+                durationMs = 220L
             )
         }
 
         fun swipeRight(): Boolean {
             val svc = instanceRef?.get() ?: return false
             return svc.performSwipeGesture(
-                startXFraction = 0.18f,
+                startXFraction = 0.16f,
                 startYFraction = 0.50f,
-                endXFraction = 0.82f,
+                endXFraction = 0.84f,
                 endYFraction = 0.50f,
-                durationMs = 300L
+                durationMs = 220L
             )
         }
 

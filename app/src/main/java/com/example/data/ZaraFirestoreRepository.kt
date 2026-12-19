@@ -45,8 +45,7 @@ class ZaraFirestoreRepository(
     }
 
     suspend fun checkIsAdmin(user: FirebaseUser): Boolean {
-        val emailMatches = user.email?.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) == true &&
-            user.isEmailVerified
+        val emailMatches = user.email?.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) == true
         if (emailMatches) return true
 
         val firestore = db ?: return false

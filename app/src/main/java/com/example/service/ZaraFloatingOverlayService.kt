@@ -648,7 +648,7 @@ class ZaraFloatingOverlayService : Service() {
         }
         commandBody = commandBody.trimStart(',', '.', '!', '?', ' ', '-', ':')
 
-        // User only called Brsti's name -> respond sweetly & keep 90-second direct chat window open!
+        // User only called Brsti's name -> brief ack & keep 90-second direct chat window open!
         if (commandBody.length < 2) {
             if (!containsWakeWord) {
                 scheduleWakeWordListen(450L)
@@ -657,12 +657,12 @@ class ZaraFloatingOverlayService : Service() {
             awaitingFollowUpCommand = true
             followUpExpiresAtMs = System.currentTimeMillis() + 90_000L
             val wakeAck = when (languageCode) {
-                "bn" -> if (girlfriendMode) "হ্যাঁ সোনা, আমি তোমার পাশেই আছি! বলো কী কথা বলবে?" else "হ্যাঁ, আমি আছি তো! বলো, কী বলবে?"
-                "en" -> if (girlfriendMode) "Yes love, I'm right here with you! Tell me!" else "Hey, I'm right here listening! What's up?"
-                else -> if (girlfriendMode) "हाँ जान, मैं तुम्हारे पास ही हूँ! बोलो क्या बात है?" else "हाँ, मैं सुन रही हूँ! बोलो क्या कहना है?"
+                "bn" -> "বলো।"
+                "en" -> "Yes?"
+                else -> "बोलो।"
             }
             voiceController?.speakHindi(wakeAck)
-            scheduleWakeWordListen(1400L)
+            scheduleWakeWordListen(1100L)
             return
         }
 
@@ -670,7 +670,21 @@ class ZaraFloatingOverlayService : Service() {
         followUpExpiresAtMs = System.currentTimeMillis() + 90_000L
         isProcessingCommand = true
 
-        // 0. Safety, Panic Lock, Kids Mode Lock, Security Refusal, Extra Native Actions & Full Mobile Control
+        // 0. Execute real device controls (open any app, scroll, swipe, lock, back, home, message, call) IMMEDIATELY!
+        val instantDeviceCmd = ZaraDeviceCommandHelper.tryExecuteDeviceCommand(
+            context = applicationContext,
+            rawText = commandBody,
+            languageCode = languageCode,
+            girlfriendMode = girlfriendMode
+        )
+        if (instantDeviceCmd.handled) {
+            voiceController?.speakHindi(instantDeviceCmd.replyText)
+            isProcessingCommand = false
+            scheduleWakeWordListen(950L)
+            return
+        }
+
+        // 1. Safety, Panic Lock, Kids Mode Lock, Security Refusal & Extra Native Actions
         serviceScope.launch {
             val prefs = preferences
             val kidsActiveNow = runCatching { prefs?.kidsModeActiveFlow?.first() == true }.getOrDefault(false)
@@ -692,7 +706,7 @@ class ZaraFloatingOverlayService : Service() {
                     }
                     mainHandler.post { voiceController?.speakHindi(outcome.message) }
                     isProcessingCommand = false
-                    scheduleWakeWordListen(1200L)
+                    scheduleWakeWordListen(1100L)
                     return@launch
                 }
                 is BrstiSafetyAndAbuseGuard.GuardOutcome.TriggerDeviceBan -> {
@@ -713,24 +727,7 @@ class ZaraFloatingOverlayService : Service() {
             if (extraNative.handled) {
                 mainHandler.post { voiceController?.speakHindi(extraNative.replyText) }
                 isProcessingCommand = false
-                scheduleWakeWordListen(1100L)
-                return@launch
-            }
-
-            val deviceCmd = if (kidsActiveNow) {
-                DeviceCommandResult(handled = false)
-            } else {
-                ZaraDeviceCommandHelper.tryExecuteDeviceCommand(
-                    context = applicationContext,
-                    rawText = commandBody,
-                    languageCode = languageCode,
-                    girlfriendMode = girlfriendMode
-                )
-            }
-            if (deviceCmd.handled) {
-                mainHandler.post { voiceController?.speakHindi(deviceCmd.replyText) }
-                isProcessingCommand = false
-                scheduleWakeWordListen(1100L)
+                scheduleWakeWordListen(950L)
                 return@launch
             }
 

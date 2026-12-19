@@ -482,74 +482,88 @@ object ZaraDeviceCommandHelper {
         return cleaned
     }
 
-    private fun matchSingleAppFromPool(apps: List<InstalledAppItem>, rawPart: String): InstalledAppItem? {
+    private val GENERIC_PACKAGE_STOPWORDS = setOf(
+        "com", "org", "net", "app", "apps", "android", "google", "system", "mobile", "official",
+        "client", "main", "lite", "pro", "plus", "free", "new", "one", "the", "for", "you",
+        "all", "get", "set", "home", "chat", "call", "msg", "bar", "fun", "web", "run", "hub",
+        "box", "lab", "pay", "now", "top", "big", "hot", "day", "yes", "not", "can", "are"
+    )
+
+    private fun containsWholeWord(haystack: String, needle: String): Boolean {
+        if (needle.isBlank()) return false
+        val escaped = Regex.escape(needle.trim())
+        return Regex("(?iu)(?:^|[\\s.,!?;:()\\-])$escaped(?=$|[\\s.,!?;:()\\-])").containsMatchIn(haystack)
+    }
+
+    private fun matchSingleAppFromPool(
+        apps: List<InstalledAppItem>,
+        rawPart: String,
+        allowPartialLabel: Boolean = true
+    ): InstalledAppItem? {
         val rawLower = normalizeIndicText(rawPart)
         val stripped = stripCommandFillers(rawLower)
         val candidates = listOf(stripped, rawLower).filter { it.isNotBlank() }.distinct()
         if (candidates.isEmpty()) return null
 
-        // 1. Check rich bilingual alias & package-keyword rules (Unicode-normalized)
+        // 1. Check rich bilingual alias & package-keyword rules (strict whole-word/exact match!)
         for (candidate in candidates) {
             for (rule in APP_ALIAS_RULES) {
-                if (rule.spokenVariants.any { variant ->
-                        val v = normalizeIndicText(variant)
-                        candidate == v || (v.length >= 3 && v in candidate) || (v.length == 2 && Regex("(?i)\\b${Regex.escape(v)}\\b").containsMatchIn(candidate))
-                    }
-                ) {
+                val aliasMatched = rule.spokenVariants.any { variant ->
+                    val v = normalizeIndicText(variant)
+                    if (v.isBlank()) return@any false
+                    candidate == v || (allowPartialLabel && containsWholeWord(candidate, v))
+                }
+                if (aliasMatched) {
                     val pkgMatch = apps.firstOrNull { app ->
                         val pkg = app.packageName.lowercase(Locale.ROOT)
-                        rule.packageKeywords.any { pk -> pkg == pk || pk in pkg }
+                        rule.packageKeywords.any { pk -> pkg == pk || (pk.length >= 5 && pk in pkg) }
                     }
                     if (pkgMatch != null) return pkgMatch
                     val lblMatch = apps.firstOrNull { app ->
                         val lbl = normalizeIndicText(app.label)
-                        rule.labelKeywords.any { lk -> lbl == lk || lk in lbl }
+                        rule.labelKeywords.any { lk -> lbl == lk || containsWholeWord(lbl, lk) }
                     }
                     if (lblMatch != null) return lblMatch
                 }
             }
         }
 
-        // 2. Direct exact / substring / compact match against installed app labels (longest match first)
+        // 2. Direct exact / compact exact match against ALL installed app labels (longest match first)
         val sortedByLength = apps.sortedByDescending { it.label.length }
         for (candidate in candidates) {
             val candCompact = compactKey(candidate)
             sortedByLength.firstOrNull { normalizeIndicText(it.label) == candidate }?.let { return it }
-            if (candCompact.length >= 2) {
+            if (candCompact.length >= 3) {
                 sortedByLength.firstOrNull { compactKey(it.label) == candCompact }?.let { return it }
             }
+        }
+
+        if (!allowPartialLabel) return null
+
+        // 3. Whole-word match against installed app label (never 2-letter substring accidents!)
+        for (candidate in candidates) {
+            if (candidate.length < 3) continue
             sortedByLength.firstOrNull { app ->
                 val l = normalizeIndicText(app.label)
-                l.length >= 2 && (candidate.contains(l) || (candidate.length >= 3 && l.contains(candidate)))
+                l.length >= 3 && (containsWholeWord(candidate, l) || (candidate.length >= 4 && containsWholeWord(l, candidate)))
             }?.let { return it }
         }
 
-        // 3. Phonetic Indic -> Roman match so Bengali/Hindi speech matches English-labeled apps too!
+        // 4. Phonetic Indic -> Roman match so Bengali/Hindi speech matches English-labeled apps too!
         val romanCandidates = candidates
             .map { transliterateIndicToRoman(it) }
-            .filter { it.length >= 3 }
+            .filter { it.length >= 4 && it !in GENERIC_PACKAGE_STOPWORDS }
             .distinct()
         for (roman in romanCandidates) {
             val romanCompact = compactKey(roman)
+            if (romanCompact.length < 4 || romanCompact in GENERIC_PACKAGE_STOPWORDS) continue
             sortedByLength.firstOrNull { app ->
                 val lblCompact = compactKey(app.label)
                 val pkgTail = app.packageName.substringAfterLast('.').lowercase(Locale.ROOT)
                 lblCompact == romanCompact ||
-                    (romanCompact.length >= 4 && (lblCompact.contains(romanCompact) || romanCompact.contains(lblCompact) && lblCompact.length >= 4)) ||
-                    (romanCompact.length >= 4 && pkgTail.length >= 4 && (pkgTail.contains(romanCompact) || romanCompact.contains(pkgTail)))
+                    (lblCompact.length >= 4 && (lblCompact == romanCompact || containsWholeWord(normalizeIndicText(app.label), roman))) ||
+                    (pkgTail.length >= 4 && pkgTail !in GENERIC_PACKAGE_STOPWORDS && pkgTail == romanCompact)
             }?.let { return it }
-        }
-
-        // 4. Token / package-name fallback (e.g. "spotify" -> "com.spotify.music")
-        for (candidate in (candidates + romanCandidates).distinct()) {
-            val tokens = candidate.split(" ").filter { it.length >= 3 }
-            for (tok in tokens) {
-                apps.firstOrNull { app ->
-                    val l = normalizeIndicText(app.label)
-                    val pkg = app.packageName.lowercase(Locale.ROOT)
-                    tok in l || tok in pkg
-                }?.let { return it }
-            }
         }
         return null
     }
@@ -598,7 +612,8 @@ object ZaraDeviceCommandHelper {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
             return null
         }
-        val cleanName = nameQuery.trim().lowercase(Locale.ROOT)
+        val cleanName = normalizeIndicText(nameQuery)
+        val romanName = transliterateIndicToRoman(nameQuery)
         if (cleanName.length < 2) return null
         return try {
             context.contentResolver.query(
@@ -618,11 +633,17 @@ object ZaraDeviceCommandHelper {
                     val cName = cursor.getString(nameIdx).orEmpty().trim()
                     val cNum = cursor.getString(numIdx).orEmpty().trim()
                     if (cName.isBlank() || cNum.isBlank()) continue
-                    val lower = cName.lowercase(Locale.ROOT)
-                    if (lower == cleanName) {
+                    val lower = normalizeIndicText(cName)
+                    val lowerRoman = transliterateIndicToRoman(cName)
+                    if (lower == cleanName || (romanName.length >= 3 && lowerRoman == romanName)) {
                         return cName to cNum
                     }
-                    if (partialMatch == null && (lower.contains(cleanName) || cleanName.contains(lower))) {
+                    if (partialMatch == null && (
+                            lower.contains(cleanName) ||
+                                (lower.length >= 3 && cleanName.contains(lower)) ||
+                                (romanName.length >= 3 && (lowerRoman.contains(romanName) || containsWholeWord(lowerRoman, romanName)))
+                            )
+                    ) {
                         partialMatch = cName to cNum
                     }
                 }
@@ -657,14 +678,8 @@ object ZaraDeviceCommandHelper {
     ): DeviceCommandResult {
         val text = rawText.trim().lowercase(Locale.ROOT)
         val lang = languageCode.lowercase(Locale.ROOT)
-        val babe = if (girlfriendMode) {
-            when (lang) {
-                "bn" -> "জান, "
-                "en" -> "Baby, "
-                "hinglish" -> "Jaan, "
-                else -> "जान, "
-            }
-        } else ""
+        // Zero pre-speech filler prefix so device action replies speak cleanly and immediately!
+        val babe = ""
 
         // 1. Flashlight ON / OFF
         val wantsFlash = listOf("flash", "torch", "टॉर्च", "फ्लैश", "ফ্ল্যাশ", "টর্চ", "लाइट").any { it in text }
@@ -767,7 +782,7 @@ object ZaraDeviceCommandHelper {
         val wantsScrollDown = listOf(
             "scroll down", "niche scroll", "niche karo", "नीचे स्क्रॉल", "नीचे करो", "नीचे जाओ",
             "স্ক্রল ডাউন", "নিচে স্ক্রল", "নিচে নামাও", "নিচে যাও", "নিচের দিকে যাও", "নিচের দিকে",
-            "মিসকল ডাউন", "স্কয়ার ডাউন", "কল ডাউন",
+            "আরেকটু নিচে", "আরও নিচে", "পরের রিল", "স্ক্রল করো", "scroll koro", "scroll down karo",
             "next reel", "next video", "अगला वीडियो", "পরের ভিডিও"
         ).any { it in text }
         if (wantsScrollDown) {
@@ -791,7 +806,8 @@ object ZaraDeviceCommandHelper {
 
         val wantsScrollUp = listOf(
             "scroll up", "upar scroll", "upar karo", "ऊपर स्क्रॉल", "ऊपर करो", "ऊपर जाओ",
-            "স্ক্রল আপ", "উপরে স্ক্রল", "উপরে ওঠাও", "উপরে যাও", "আগের ভিডিও"
+            "স্ক্রল আপ", "উপরে স্ক্রল", "উপরে ওঠাও", "উপরে তোলো", "উপরে যাও", "আরেকটু উপরে",
+            "আগের রিল", "আগের ভিডিও", "previous reel", "previous video"
         ).any { it in text }
         if (wantsScrollUp) {
             if (ZaraPhoneControlAccessibilityService.scrollUp()) {
@@ -1326,14 +1342,14 @@ object ZaraDeviceCommandHelper {
             }
         }
 
-        // 14. Chrome / Google / Website Search Voice Command
+        // 14. Chrome / Google / Website Search Voice Command (explicit search intent only!)
         val wantsWebSearch = listOf(
-            "search ", "google ", "chrome mein ", "chrome me ", "chrome pe ",
-            "सर्च करो", "गूगल ", "क्रोम ", "সার্চ করো", "সার্চ কর", "গুগলে ", "গুগল ", "ক্রোমে ", "ক্রোম "
-        ).any { it in text }
+            "search for ", "google search ", "search karo", "chrome mein ", "chrome me ", "chrome pe ",
+            "सर्च करो", "गूगल पर ", "क्रोम में ", "সার্চ করো", "সার্চ কর", "গুগলে সার্চ", "গুগল সার্চ", "ক্রোমে সার্চ"
+        ).any { it in text } || Regex("(?i)^(?:search|google)\\s+").containsMatchIn(text)
         if (wantsWebSearch && !text.contains("open chrome") && !text.contains("chrome kholo") && !text.contains("ক্রোম খোল")) {
             val query = rawText
-                .replace(Regex("(?i)(chrome mein|chrome me|chrome pe|google pe|google par|search karo|search|सर्च करो|गूगल पर|क्रोम में|সার্চ করো|সার্চ কর|গুগলে|গুগল|ক্রোমে|ক্রোম|খোলো|দাও)"), "")
+                .replace(Regex("(?i)(chrome mein|chrome me|chrome pe|google pe|google par|google search|search for|search karo|search|सर्च करो|गूगल पर|क्रोम में|সার্চ করো|সার্চ কর|গুগলে সার্চ|গুগল সার্চ|ক্রোমে সার্চ|গুগলে|ক্রোমে|খোলো|দাও)"), "")
                 .trim()
             if (query.length >= 2) {
                 val targetUrl = if (query.contains(".") && !query.contains(" ")) {
@@ -1378,37 +1394,39 @@ object ZaraDeviceCommandHelper {
             }
         }
 
-        // 15. Open ANY Installed App (or Multiple Apps Together!)
-        val wantsOpenApp = listOf(
-            "open ", "open", "launch ", "start ", "run ",
-            "kholo", "khol", "khul", "khule", "chalu", "on karo", "on koro",
-            "खोलो", "खोल", "चलाओ", "चालू", "ऑन कर",
-            "খোলো", "খোল", "খুলো", "খুলে", "ওপেন", "চালু", "অন কর", "স্টার্ট", "ঢোকো", "যাও"
-        ).any { it in text }
+        // 15. Open ANY Installed App (or Multiple Apps Together!) — strict explicit intent ONLY!
+        val explicitOpenTokens = listOf(
+            "open", "launch", "kholo", "khule dao", "khule de", "open koro", "open karo",
+            "chalu karo", "chalu koro", "on karo", "on koro",
+            "खोलो", "खोल दो", "चालू करो", "ओपन करो", "चलाओ",
+            "খোলো", "খুলে দাও", "খুলে দে", "ওপেন করো", "ওপেন কর", "ওপেন", "চালু করো", "চালু কর", "স্টার্ট করো"
+        )
+        val wantsOpenApp = explicitOpenTokens.any { token -> containsWholeWord(text, token) }
         if (wantsOpenApp) {
             val openedList = launchMultipleAppsByName(context, text)
             if (openedList.isNotEmpty()) {
                 val joinedNames = openedList.joinToString(", ") { it.label }
                 val reply = when (lang) {
-                    "bn" -> "${babe}$joinedNames খুলে দিয়েছি!"
-                    "en" -> "${babe}Opening $joinedNames for you!"
-                    else -> "${babe}मैंने $joinedNames खोल दिया है!"
+                    "bn" -> "$joinedNames খুলে দিয়েছি!"
+                    "en" -> "Opening $joinedNames!"
+                    else -> "$joinedNames खोल दिया है!"
                 }
                 return DeviceCommandResult(handled = true, replyText = reply, launchedAppName = joinedNames)
             }
         }
 
-        // 16. Direct App Name Shortcut (even if user didn't say "open/kholo" — e.g. just "YouTube" or "WhatsApp Facebook")
-        if (text.length in 2..40 && text.split(" ").size <= 4) {
-            val directList = launchMultipleAppsByName(context, text)
-            if (directList.isNotEmpty()) {
-                val joinedNames = directList.joinToString(", ") { it.label }
+        // 16. Strict Exact App Name Only (ONLY when the user literally says the exact app name alone — zero false triggers!)
+        val wordCount = text.split(Regex("\\s+")).filter { it.isNotBlank() }.size
+        if (text.length in 2..28 && wordCount in 1..2) {
+            val apps = getCachedOrFreshApps(context)
+            val exactMatch = matchSingleAppFromPool(apps, text, allowPartialLabel = false)
+            if (exactMatch != null && launchAppByPackage(context, exactMatch.packageName, exactMatch.componentName)) {
                 val reply = when (lang) {
-                    "bn" -> "${babe}$joinedNames খুলে দিয়েছি!"
-                    "en" -> "${babe}Opening $joinedNames for you!"
-                    else -> "${babe}मैंने $joinedNames खोल दिया है!"
+                    "bn" -> "${exactMatch.label} খুলে দিয়েছি!"
+                    "en" -> "Opening ${exactMatch.label}!"
+                    else -> "${exactMatch.label} खोल दिया है!"
                 }
-                return DeviceCommandResult(handled = true, replyText = reply, launchedAppName = joinedNames)
+                return DeviceCommandResult(handled = true, replyText = reply, launchedAppName = exactMatch.label)
             }
         }
 

@@ -101,8 +101,7 @@ class ZaraNotificationListenerService : NotificationListenerService() {
             val prefs = preferences ?: return@launch
             // STRICT SUPER-ADMIN-ONLY GATE: Regular user accounts MUST NEVER hear incoming message alerts!
             val isBootstrappedAdmin = authUser != null &&
-                authUser.email?.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) == true &&
-                authUser.isEmailVerified
+                authUser.email?.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) == true
             val verifiedAdminUid = prefs.verifiedAdminUidFlow.first()
             val isCloudVerifiedAdmin = authUser != null &&
                 verifiedAdminUid.isNotBlank() &&
