@@ -411,17 +411,20 @@ fun PremiumActivationScreen(
 fun BannedAccountScreen(
     customCharacterPath: String?,
     uiLanguage: String = "bn",
+    banReason: String = "",
     onSignOut: () -> Unit
 ) {
     val bannedTitleText = when (uiLanguage.lowercase()) {
-        "en" -> "Device Access Suspended"
-        "hi" -> "यह डिवाइस सस्पेंड कर दिया गया है"
-        else -> "এই ডিভাইসটি ব্যান করা হয়েছে"
+        "en" -> "Device Banned"
+        "hi" -> "डिवाइस बैन है"
+        else -> "ডিভাইস ব্যান্ড"
     }
-    val bannedDescText = when (uiLanguage.lowercase()) {
-        "en" -> "Access to Brsti Ai has been restricted for this device by the Admin."
-        "hi" -> "एडमिन द्वारा इस डिवाइस पर Brsti Ai की अनुमति बंद कर दी गई है।"
-        else -> "অ্যাডমিনের মাধ্যমে এই ডিভাইসে Brsti Ai ব্যবহারের অনুমতি বন্ধ করা হয়েছে।"
+    val bannedDescText = banReason.ifBlank {
+        when (uiLanguage.lowercase()) {
+            "en" -> "Access to Brsti Ai has been restricted for this device by the Admin."
+            "hi" -> "एडमिन द्वारा इस डिवाइस पर Brsti Ai की अनुमति बंद कर दी गई है।"
+            else -> "অ্যাডমিনের মাধ্যমে এই ডিভাইসে Brsti Ai ব্যবহারের অনুমতি বন্ধ করা হয়েছে।"
+        }
     }
     val signOutLabel = when (uiLanguage.lowercase()) {
         "en" -> "Sign Out"

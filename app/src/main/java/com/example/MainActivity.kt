@@ -129,7 +129,8 @@ private enum class ZaraRoute {
     GEMINI_KEY_SETUP,
     SECRET_ADMIN_GATE,
     ADMIN_PANEL,
-    CREATOR_STUDIO
+    CREATOR_STUDIO,
+    EXTRA_MODULES
 }
 
 class MainActivity : ComponentActivity() {
@@ -1147,6 +1148,7 @@ private fun ZaraMainExperience(
                 BannedAccountScreen(
                     customCharacterPath = customCharacterPath,
                     uiLanguage = uiLanguage,
+                    banReason = accessStatus.banReason,
                     onSignOut = ::handleSignOut
                 )
             }
@@ -1833,6 +1835,9 @@ private fun ZaraMainExperience(
                                         currentRoute = ZaraRoute.CREATOR_STUDIO
                                     }
                                 },
+                                onOpenExtraModules = {
+                                    currentRoute = ZaraRoute.EXTRA_MODULES
+                                },
                                 onSecretAdminTriggered = ::openSecretAdminFlow,
                                 onSignOut = ::handleSignOut
                             )
@@ -1998,6 +2003,18 @@ private fun ZaraMainExperience(
                                     onBack = { currentRoute = ZaraRoute.ADMIN_PANEL }
                                 )
                             }
+                        }
+
+                        ZaraRoute.EXTRA_MODULES -> {
+                            com.example.ui.BrstiExtraModulesScreen(
+                                preferences = preferences,
+                                autoUserId = autoUserId,
+                                uiLanguage = uiLanguage,
+                                onClaimDailyBonusMinutes = mainViewModel::claimDailyBonusMinutes,
+                                onSpeak = voiceController::speakHindi,
+                                onStopSpeaking = voiceController::stopSpeaking,
+                                onBack = { currentRoute = ZaraRoute.SETTINGS }
+                            )
                         }
                     }
                 }

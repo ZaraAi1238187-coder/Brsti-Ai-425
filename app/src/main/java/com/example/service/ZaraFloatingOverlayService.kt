@@ -40,6 +40,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.BrstiSafetyAndAbuseGuard
+import com.example.data.DeviceCommandResult
 import com.example.data.HindiVoiceController
 import com.example.data.VoiceGuardianEngine
 import com.example.data.ZaraAiEngine
@@ -443,6 +445,9 @@ class ZaraFloatingOverlayService : Service() {
         mainHandler.postDelayed(restartListenRunnable, delayMs)
     }
 
+    @Volatile
+    private var lastSpeakEndedAtMs: Long = 0L
+
     private fun startWakeWordListenCycle() {
         if (!wakeWordEnabled || !isRunning || forceUpdateBlocked) {
             if (forceUpdateBlocked && isRecognizerListening) resetRecognizer()
@@ -457,12 +462,18 @@ class ZaraFloatingOverlayService : Service() {
         // Yield whenever manual in-app mic or TTS is active so foreground speech stays crystal clear!
         // When Zara is sleeping on screen OR app is in background, keep listening for "Zara" wake-word!
         val ttsBusy = voiceController?.isSpeaking?.value == true
+        val elapsedSinceSpeak = System.currentTimeMillis() - lastSpeakEndedAtMs
+        val inEchoCooldown = lastSpeakEndedAtMs > 0L && elapsedSinceSpeak in 0L..549L
         val yieldForActiveForeground = foregroundAppVisible && !foregroundCharacterSleeping
-        if (yieldForActiveForeground || foregroundMicBusy || ttsBusy || isProcessingCommand || isVerifyingGuardian) {
+        if (yieldForActiveForeground || foregroundMicBusy || ttsBusy || inEchoCooldown || isProcessingCommand || isVerifyingGuardian) {
+            if (ttsBusy) {
+                lastSpeakEndedAtMs = System.currentTimeMillis()
+            }
             if (isRecognizerListening) {
                 resetRecognizer()
             }
-            scheduleWakeWordListen(1500L)
+            val nextDelay = if (inEchoCooldown) (550L - elapsedSinceSpeak).coerceAtLeast(180L) else 650L
+            scheduleWakeWordListen(nextDelay)
             return
         }
 
@@ -651,35 +662,83 @@ class ZaraFloatingOverlayService : Service() {
         followUpExpiresAtMs = System.currentTimeMillis() + 90_000L
         isProcessingCommand = true
 
-        // 1. Instant 100% Offline-capable Full Mobile Control command ALWAYS executes regardless of trial expiry!
-        val deviceCmd = ZaraDeviceCommandHelper.tryExecuteDeviceCommand(
-            context = applicationContext,
-            rawText = commandBody,
-            languageCode = languageCode,
-            girlfriendMode = girlfriendMode
-        )
-        if (deviceCmd.handled) {
-            voiceController?.speakHindi(deviceCmd.replyText)
-            isProcessingCommand = false
-            scheduleWakeWordListen(1100L)
-            return
-        }
-
-        if (isTrialExpired) {
-            isProcessingCommand = false
-            val limitMsg = when (languageCode) {
-                "bn" -> "আজকের ফ্রি লিমিট শেষ হয়ে গেছে। আনলিমিটেড ব্যবহারের জন্য বৃষ্টি প্রো অ্যাক্টিভেট করো।"
-                "en" -> "Today's free limit is over. Activate Brsti Pro for unlimited 24/7 voice access."
-                else -> "आज के फ्री मिनट खत्म हो गए हैं। अनलिमिटेड बात के लिए बृष्टि प्रो एक्टिवेट करो।"
-            }
-            voiceController?.speakHindi(limitMsg)
-            scheduleWakeWordListen(2500L)
-            return
-        }
-
-        // 2. Online Gemini AI OR Seamless On-Device Offline Brain when there is no internet!
+        // 0. Safety, Panic Lock, Kids Mode Lock, Security Refusal, Extra Native Actions & Full Mobile Control
         serviceScope.launch {
             val prefs = preferences
+            val kidsActiveNow = runCatching { prefs?.kidsModeActiveFlow?.first() == true }.getOrDefault(false)
+            val isCloudAdminNow = runCatching { prefs?.verifiedAdminUidFlow?.first()?.isNotBlank() == true }.getOrDefault(false)
+            val warnCountNow = runCatching { prefs?.abuseWarningCountFlow?.first() ?: 0 }.getOrDefault(0)
+            when (
+                val outcome = BrstiSafetyAndAbuseGuard.inspectMessage(
+                    context = applicationContext,
+                    rawText = commandBody,
+                    languageCode = languageCode,
+                    isAdmin = isCloudAdminNow,
+                    kidsModeActive = kidsActiveNow,
+                    currentWarningCount = warnCountNow
+                )
+            ) {
+                is BrstiSafetyAndAbuseGuard.GuardOutcome.ReplyImmediately -> {
+                    if (BrstiSafetyAndAbuseGuard.isAbuseStrike(commandBody)) {
+                        prefs?.incrementAbuseWarningCount()
+                    }
+                    mainHandler.post { voiceController?.speakHindi(outcome.message) }
+                    isProcessingCommand = false
+                    scheduleWakeWordListen(1200L)
+                    return@launch
+                }
+                is BrstiSafetyAndAbuseGuard.GuardOutcome.TriggerDeviceBan -> {
+                    prefs?.setLocalDeviceBanReason(outcome.reason)
+                    mainHandler.post { voiceController?.speakHindi(outcome.message) }
+                    isProcessingCommand = false
+                    return@launch
+                }
+                BrstiSafetyAndAbuseGuard.GuardOutcome.Allow -> Unit
+            }
+
+            val extraNative = BrstiSafetyAndAbuseGuard.tryExecuteExtraNativeAction(
+                context = applicationContext,
+                rawText = commandBody,
+                languageCode = languageCode,
+                kidsModeActive = kidsActiveNow
+            )
+            if (extraNative.handled) {
+                mainHandler.post { voiceController?.speakHindi(extraNative.replyText) }
+                isProcessingCommand = false
+                scheduleWakeWordListen(1100L)
+                return@launch
+            }
+
+            val deviceCmd = if (kidsActiveNow) {
+                DeviceCommandResult(handled = false)
+            } else {
+                ZaraDeviceCommandHelper.tryExecuteDeviceCommand(
+                    context = applicationContext,
+                    rawText = commandBody,
+                    languageCode = languageCode,
+                    girlfriendMode = girlfriendMode
+                )
+            }
+            if (deviceCmd.handled) {
+                mainHandler.post { voiceController?.speakHindi(deviceCmd.replyText) }
+                isProcessingCommand = false
+                scheduleWakeWordListen(1100L)
+                return@launch
+            }
+
+            if (isTrialExpired) {
+                isProcessingCommand = false
+                val limitMsg = when (languageCode) {
+                    "bn" -> "আজকের ফ্রি লিমিট শেষ হয়ে গেছে। আনলিমিটেড ব্যবহারের জন্য বৃষ্টি প্রো অ্যাক্টিভেট করো।"
+                    "en" -> "Today's free limit is over. Activate Brsti Pro for unlimited 24/7 voice access."
+                    else -> "आज के फ्री मिनट खत्म हो गए हैं। अनलिमिटेड बात के लिए बृष्टि प्रो एक्टिवेट करो।"
+                }
+                mainHandler.post { voiceController?.speakHindi(limitMsg) }
+                scheduleWakeWordListen(2500L)
+                return@launch
+            }
+
+            // 2. Online Gemini AI OR Seamless On-Device Offline Brain when there is no internet!
             val isCloudAdmin = runCatching {
                 prefs != null && prefs.verifiedAdminUidFlow.first().isNotBlank()
             }.getOrDefault(false)

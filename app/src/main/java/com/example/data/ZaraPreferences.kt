@@ -68,6 +68,18 @@ class ZaraPreferences(context: Context) {
         val LOCAL_ADMIN_VERIFIED = booleanPreferencesKey("local_admin_verified_v1")
         val TAUGHT_KNOWLEDGE_NOTES = stringPreferencesKey("brsti_taught_knowledge_notes_v1")
         val TAUGHT_QA_JSON = stringPreferencesKey("brsti_taught_qa_json_v1")
+        val KIDS_MODE_ACTIVE = booleanPreferencesKey("brsti_kids_mode_active_v1")
+        val KIDS_MODE_PIN = stringPreferencesKey("brsti_kids_mode_pin_v1")
+        val KIDS_MODE_MINUTES = longPreferencesKey("brsti_kids_mode_minutes_v1")
+        val SECRET_DIARY_PIN = stringPreferencesKey("brsti_secret_diary_pin_v1")
+        val SECRET_DIARY_NOTES = stringPreferencesKey("brsti_secret_diary_notes_v1")
+        val BRSTI_NICKNAME = stringPreferencesKey("brsti_custom_nickname_v1")
+        val BRSTI_DRESS_COLOR = stringPreferencesKey("brsti_dress_color_v1")
+        val BRSTI_TALK_STYLE = stringPreferencesKey("brsti_talk_style_v1")
+        val LAST_DAILY_BONUS_DATE = stringPreferencesKey("brsti_last_daily_bonus_date_v1")
+        val REMINDERS_JSON = stringPreferencesKey("brsti_reminders_json_v1")
+        val ABUSE_WARNING_COUNT = longPreferencesKey("brsti_abuse_warning_count_v1")
+        val LOCAL_DEVICE_BAN_REASON = stringPreferencesKey("brsti_local_device_ban_reason_v1")
     }
 
     private val onboardingMarkerFile: File
@@ -247,6 +259,42 @@ class ZaraPreferences(context: Context) {
     val taughtQaJsonFlow: Flow<String> = appContext.zaraDataStore.data
         .map { prefs -> prefs[Keys.TAUGHT_QA_JSON].orEmpty().ifBlank { "[]" } }
 
+    val kidsModeActiveFlow: Flow<Boolean> = appContext.zaraDataStore.data
+        .map { prefs -> prefs[Keys.KIDS_MODE_ACTIVE] ?: false }
+
+    val kidsModePinFlow: Flow<String> = appContext.zaraDataStore.data
+        .map { prefs -> prefs[Keys.KIDS_MODE_PIN].orEmpty() }
+
+    val kidsModeMinutesFlow: Flow<Int> = appContext.zaraDataStore.data
+        .map { prefs -> (prefs[Keys.KIDS_MODE_MINUTES] ?: 30L).toInt().coerceIn(5, 240) }
+
+    val secretDiaryPinFlow: Flow<String> = appContext.zaraDataStore.data
+        .map { prefs -> prefs[Keys.SECRET_DIARY_PIN].orEmpty() }
+
+    val secretDiaryNotesFlow: Flow<String> = appContext.zaraDataStore.data
+        .map { prefs -> prefs[Keys.SECRET_DIARY_NOTES].orEmpty() }
+
+    val brstiNicknameFlow: Flow<String> = appContext.zaraDataStore.data
+        .map { prefs -> prefs[Keys.BRSTI_NICKNAME].orEmpty().ifBlank { "বৃষ্টি" } }
+
+    val brstiDressColorFlow: Flow<String> = appContext.zaraDataStore.data
+        .map { prefs -> prefs[Keys.BRSTI_DRESS_COLOR].orEmpty().ifBlank { "pink" } }
+
+    val brstiTalkStyleFlow: Flow<String> = appContext.zaraDataStore.data
+        .map { prefs -> prefs[Keys.BRSTI_TALK_STYLE].orEmpty().ifBlank { "sweet" } }
+
+    val lastDailyBonusDateFlow: Flow<String> = appContext.zaraDataStore.data
+        .map { prefs -> prefs[Keys.LAST_DAILY_BONUS_DATE].orEmpty() }
+
+    val remindersJsonFlow: Flow<String> = appContext.zaraDataStore.data
+        .map { prefs -> prefs[Keys.REMINDERS_JSON].orEmpty().ifBlank { "[]" } }
+
+    val abuseWarningCountFlow: Flow<Int> = appContext.zaraDataStore.data
+        .map { prefs -> (prefs[Keys.ABUSE_WARNING_COUNT] ?: 0L).toInt() }
+
+    val localDeviceBanReasonFlow: Flow<String> = appContext.zaraDataStore.data
+        .map { prefs -> prefs[Keys.LOCAL_DEVICE_BAN_REASON].orEmpty() }
+
     val localMemoriesFlow: Flow<List<String>> = appContext.zaraDataStore.data
         .map { prefs -> parseStringList(prefs[Keys.LOCAL_MEMORIES_JSON]) }
 
@@ -364,6 +412,58 @@ class ZaraPreferences(context: Context) {
         appContext.zaraDataStore.edit { prefs ->
             prefs[Keys.TAUGHT_KNOWLEDGE_NOTES] = notes.trim().take(2000)
             prefs[Keys.TAUGHT_QA_JSON] = qaJson.ifBlank { "[]" }.take(8000)
+        }
+    }
+
+    suspend fun setKidsMode(active: Boolean, pin: String, minutes: Int) {
+        appContext.zaraDataStore.edit { prefs ->
+            prefs[Keys.KIDS_MODE_ACTIVE] = active
+            prefs[Keys.KIDS_MODE_PIN] = pin.filter(Char::isDigit).take(4)
+            prefs[Keys.KIDS_MODE_MINUTES] = minutes.coerceIn(5, 240).toLong()
+        }
+    }
+
+    suspend fun saveSecretDiary(pin: String, notes: String) {
+        appContext.zaraDataStore.edit { prefs ->
+            prefs[Keys.SECRET_DIARY_PIN] = pin.take(12)
+            prefs[Keys.SECRET_DIARY_NOTES] = notes.take(4000)
+        }
+    }
+
+    suspend fun saveBrstiCustomization(nickname: String, dressColor: String, talkStyle: String) {
+        appContext.zaraDataStore.edit { prefs ->
+            prefs[Keys.BRSTI_NICKNAME] = nickname.trim().take(24).ifBlank { "বৃষ্টি" }
+            prefs[Keys.BRSTI_DRESS_COLOR] = dressColor.ifBlank { "pink" }
+            prefs[Keys.BRSTI_TALK_STYLE] = talkStyle.ifBlank { "sweet" }
+        }
+    }
+
+    suspend fun markDailyBonusClaimed(dateKey: String) {
+        appContext.zaraDataStore.edit { prefs ->
+            prefs[Keys.LAST_DAILY_BONUS_DATE] = dateKey
+        }
+    }
+
+    suspend fun saveBrstiRemindersJson(json: String) {
+        appContext.zaraDataStore.edit { prefs ->
+            prefs[Keys.REMINDERS_JSON] = json.ifBlank { "[]" }.take(6000)
+        }
+    }
+
+    suspend fun incrementAbuseWarningCount(): Int {
+        var next = 0
+        appContext.zaraDataStore.edit { prefs ->
+            val curr = (prefs[Keys.ABUSE_WARNING_COUNT] ?: 0L).toInt()
+            next = curr + 1
+            prefs[Keys.ABUSE_WARNING_COUNT] = next.toLong()
+        }
+        return next
+    }
+
+    suspend fun setLocalDeviceBanReason(reason: String) {
+        appContext.zaraDataStore.edit { prefs ->
+            if (reason.isBlank()) prefs.remove(Keys.LOCAL_DEVICE_BAN_REASON)
+            else prefs[Keys.LOCAL_DEVICE_BAN_REASON] = reason.take(240)
         }
     }
 

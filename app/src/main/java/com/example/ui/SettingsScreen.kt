@@ -259,6 +259,7 @@ fun SettingsScreen(
     onOpenPremiumActivation: () -> Unit,
     onOpenAdminPanel: () -> Unit,
     onOpenCreatorStudio: () -> Unit = {},
+    onOpenExtraModules: () -> Unit = {},
     onSecretAdminTriggered: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -2738,6 +2739,53 @@ fun SettingsScreen(
                                 text = stringResource(id = R.string.sign_out),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = CrimsonAlert
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 15B. Family & Extra Modules Entry Card (Kids Mode, Alphabet, Secret Diary, Reminders, Daily Bonus)
+            item(key = "settings_extra_modules_card") {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    borderColors = listOf(NeonCyan, ElectricViolet)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = when (uiLanguage.lowercase()) {
+                                "en" -> "Kids Mode, Secret Diary & Extra Hub"
+                                "hi" -> "किड्स मोड, सीक्रेट डायरी और एक्स्ट्रा हब"
+                                else -> "বাচ্চাদের মোড, গোপন ডায়েরি ও বর্ণমালা হাব"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = when (uiLanguage.lowercase()) {
+                                "en" -> "Parent PIN lock, starting-letter alphabet learner, mood comfort, reminders, customization & daily bonus."
+                                "hi" -> "पेरेंट पिन लॉक, अक्षर से पढ़ाई, सीक्रेट डायरी, रिमाइंडर, कस्टमाइज़ेशन और डेली बोनस।"
+                                else -> "পেরেন্ট পিন লক, যেকোনো অক্ষর থেকে বর্ণমালা, মন খারাপের সঙ্গী, রিমাইন্ডার, সাজসজ্জা ও দৈনিক বোনাস।"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                        Button(
+                            onClick = onOpenExtraModules,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_open_extra_modules_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = ObsidianDeep)
+                        ) {
+                            Text(
+                                text = when (uiLanguage.lowercase()) {
+                                    "en" -> "Open Family & Extra Hub"
+                                    "hi" -> "एक्स्ट्रा हब खोलें"
+                                    else -> "নতুন মডিউল হাব খুলুন"
+                                },
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }

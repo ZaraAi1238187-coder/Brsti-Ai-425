@@ -47,6 +47,7 @@ data class AccessStatus(
     val isAdmin: Boolean = false,
     val isPremium: Boolean = false,
     val isBanned: Boolean = false,
+    val banReason: String = "",
     val isServerShutdown: Boolean = false,
     val serverShutdownMessage: String = "",
     val isUpdateRequired: Boolean = false,
@@ -353,14 +354,21 @@ class ZaraMainViewModel(
             )
     }
 
+    private val localBanReason: StateFlow<String> = preferences.localDeviceBanReasonFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = ""
+    )
+
     val accessStatus: StateFlow<AccessStatus> = combine(
         isAdmin,
         userProfileState,
         appConfig,
         combine(_localTrialSeconds, localPremiumActive, deviceSessionState) { sec, pro, dev ->
             Triple(sec, pro, dev)
-        }
-    ) { admin, profileState, config, localTriple ->
+        },
+        localBanReason
+    ) { admin, profileState, config, localTriple, localBanMsg ->
         val (localSeconds, localPro, deviceSession) = localTriple
         val profile = (profileState as? UiState.Success)?.data
         val totalSeconds = (config.freeTrialMinutes.coerceIn(1L, 120L)) * 60L
@@ -374,7 +382,13 @@ class ZaraMainViewModel(
         val premium = (profile?.isPremiumCurrentlyValid() == true) ||
             (deviceSession?.isPremiumCurrentlyValid() == true) ||
             localPro
-        val banned = (profile?.banned == true || deviceSession?.banned == true) && !admin
+        val serverBanned = profile?.banned == true || deviceSession?.banned == true
+        val banned = (serverBanned || localBanMsg.isNotBlank()) && !admin
+        val resolvedBanReason = when {
+            !banned -> ""
+            localBanMsg.isNotBlank() -> localBanMsg
+            else -> "অ্যাডমিনের মাধ্যমে এই ডিভাইসে Brsti Ai ব্যবহারের অনুমতি বন্ধ করা হয়েছে।"
+        }
         val shutdown = config.serverShutdown && !admin
         val needsUpdate = config.forceUpdateEnabled && !admin &&
             (BuildConfig.VERSION_CODE.toLong() < config.requiredAppVersionCode)
@@ -385,6 +399,7 @@ class ZaraMainViewModel(
             isAdmin = admin,
             isPremium = premium,
             isBanned = banned,
+            banReason = resolvedBanReason,
             isServerShutdown = shutdown,
             serverShutdownMessage = config.serverShutdownMessage,
             isUpdateRequired = needsUpdate,
@@ -669,6 +684,16 @@ class ZaraMainViewModel(
         }
     }
 
+    fun claimDailyBonusMinutes(minutes: Int) {
+        viewModelScope.launch {
+            val bonusSec = (minutes.coerceIn(1, 30)) * 60L
+            val nextUsed = (_localTrialSeconds.value - bonusSec).coerceAtLeast(0L)
+            _localTrialSeconds.value = nextUsed
+            lastSyncedSeconds = nextUsed
+            preferences.setLocalTrialSeconds(nextUsed, todayKey)
+        }
+    }
+
     fun sendMessage(
         rawPrompt: String,
         languageCode: String = appLanguage.value,
@@ -684,6 +709,42 @@ class ZaraMainViewModel(
             _isGenerating.value = true
             _aiError.value = null
             _streamingReply.value = ""
+
+            // Safety, Panic Lock, Kids Mode Lock, Security Refusal & 2-Strike Abuse Guard
+            val kidsActive = runCatching { preferences.kidsModeActiveFlow.first() }.getOrDefault(false)
+            val warnCount = runCatching { preferences.abuseWarningCountFlow.first() }.getOrDefault(0)
+            when (
+                val outcome = com.example.data.BrstiSafetyAndAbuseGuard.inspectMessage(
+                    context = appContext,
+                    rawText = prompt,
+                    languageCode = languageCode,
+                    isAdmin = isAdmin.value,
+                    kidsModeActive = kidsActive,
+                    currentWarningCount = warnCount
+                )
+            ) {
+                is com.example.data.BrstiSafetyAndAbuseGuard.GuardOutcome.ReplyImmediately -> {
+                    if (com.example.data.BrstiSafetyAndAbuseGuard.isAbuseStrike(prompt)) {
+                        preferences.incrementAbuseWarningCount()
+                    }
+                    saveMessage("user", prompt)
+                    saveMessage("zara", outcome.message)
+                    onReplyReady(outcome.message)
+                    _streamingReply.value = null
+                    _isGenerating.value = false
+                    return@launch
+                }
+                is com.example.data.BrstiSafetyAndAbuseGuard.GuardOutcome.TriggerDeviceBan -> {
+                    preferences.setLocalDeviceBanReason(outcome.reason)
+                    saveMessage("user", prompt)
+                    saveMessage("zara", outcome.message)
+                    onReplyReady(outcome.message)
+                    _streamingReply.value = null
+                    _isGenerating.value = false
+                    return@launch
+                }
+                com.example.data.BrstiSafetyAndAbuseGuard.GuardOutcome.Allow -> Unit
+            }
 
             if (autoRemember.value) {
                 val lower = prompt.lowercase()
