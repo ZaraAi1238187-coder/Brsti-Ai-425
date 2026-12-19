@@ -52,10 +52,12 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -101,13 +103,17 @@ import com.example.R
 import com.example.data.AppConfig
 import com.example.data.CreatorSocialTracker
 import com.example.data.CustomGameEntry
+import com.example.data.GeminiNeuralVoiceClient
 import com.example.data.PromoCode
 import com.example.data.SocialAccountStats
+import com.example.data.TaughtQaEntry
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.ZaraPreferences
 import com.example.data.parseCustomGames
+import com.example.data.parseTaughtQaList
 import com.example.data.serializeCustomGames
+import com.example.data.serializeTaughtQaList
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldPulse
@@ -244,7 +250,7 @@ fun AdminPanelScreen(
             val currentAuthUser = com.example.firebase.safeFirebaseAuth()?.currentUser
             val hasCloudAdminAuth = currentAuthUser != null
 
-            // 4 Scrollable Super Admin Tabs
+            // 5 Scrollable Super Admin Tabs
             ScrollableTabRow(
                 selectedTabIndex = selectedTab,
                 edgePadding = 8.dp,
@@ -281,6 +287,13 @@ fun AdminPanelScreen(
                 Tab(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
+                    text = { Text(ui.adminTabTeach, maxLines = 1) },
+                    icon = { Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("admin_tab_teach")
+                )
+                Tab(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
                     text = { Text(ui.adminTabOwner, maxLines = 1) },
                     icon = { Icon(Icons.Default.SportsEsports, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     modifier = Modifier.testTag("admin_tab_owner_games")
@@ -319,6 +332,16 @@ fun AdminPanelScreen(
                     onSaveFullConfig = { updated ->
                         onSaveElevenLabsConfig(updated.cloudElevenLabsApiKey, updated.cloudElevenLabsVoiceId)
                         viewModel.saveFullAppConfig(updated)
+                    }
+                )
+
+                3 -> AdminTeachBrstiTab(
+                    appConfig = appConfig,
+                    preferences = preferences,
+                    adminLanguage = adminLanguage,
+                    isBusy = isBusy,
+                    onSaveFullConfig = { updated, msg ->
+                        viewModel.saveFullAppConfig(updated, msg)
                     }
                 )
 
@@ -452,17 +475,17 @@ private fun AdminUsersTab(
                                 Text(
                                     text = when (adminLanguage.lowercase()) {
                                         "en" -> if (!hasCloudAdminAuth) {
-                                            "To view live cloud users from all phones, build the APK with Firebase google-services.json and verify with Admin Google Sign-In."
+                                            "Sign in with the authorized Admin Gmail account to view live cloud users from all phones."
                                         } else {
                                             "Registered devices and signed-in accounts will appear here automatically."
                                         }
                                         "hi" -> if (!hasCloudAdminAuth) {
-                                            "सभी फ़ोन के लाइव यूज़र देखने के लिए google-services.json वाले APK में Admin Google Sign-In से लॉगिन करें।"
+                                            "सभी फ़ोन के लाइव यूज़र देखने के लिए अनुमोदित Admin Gmail से लॉगिन करें।"
                                         } else {
                                             "नए यूज़र और डिवाइस यहाँ अपने-आप दिखेंगे।"
                                         }
                                         else -> if (!hasCloudAdminAuth) {
-                                            "সব ফোনের লাইভ ইউজার তালিকা দেখতে google-services.json সহ বিল্ডে Admin Google Sign-In দিয়ে লগইন করুন।"
+                                            "সব ফোনের লাইভ ইউজার তালিকা দেখতে অনুমোদিত অ্যাডমিন Gmail দিয়ে সাইন ইন করুন।"
                                         } else {
                                             "অ্যাপ ব্যবহার করা নতুন ইউজার ও ডিভাইস এখানে সাথে সাথে দেখা যাবে।"
                                         }
@@ -2265,6 +2288,422 @@ private fun AdminOwnerAndGamesTab(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminTeachBrstiTab(
+    appConfig: AppConfig,
+    preferences: ZaraPreferences,
+    adminLanguage: String,
+    isBusy: Boolean,
+    onSaveFullConfig: (AppConfig, String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val geminiTts = remember(context) { GeminiNeuralVoiceClient(context) }
+
+    val savedVoicePreset by preferences.voicePresetFlow.collectAsStateWithLifecycle(initialValue = "nanachan")
+    val savedUserKey by preferences.userGeminiApiKeyFlow.collectAsStateWithLifecycle(initialValue = "")
+    val savedStudioKey by preferences.adminStudioApiKeyFlow.collectAsStateWithLifecycle(initialValue = "")
+    val savedAppLang by preferences.appLanguageFlow.collectAsStateWithLifecycle(initialValue = "bn")
+
+    var notesText by remember(appConfig.brstiKnowledgeNotes) { mutableStateOf(appConfig.brstiKnowledgeNotes) }
+    var qaList by remember(appConfig.brstiCustomQaJson) { mutableStateOf(parseTaughtQaList(appConfig.brstiCustomQaJson)) }
+    var newQuestion by remember { mutableStateOf("") }
+    var newAnswer by remember { mutableStateOf("") }
+    var isTestingVoice by remember { mutableStateOf(false) }
+    var voiceDiagStatus by remember { mutableStateOf("") }
+
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { geminiTts.release() }
+    }
+
+    val isEn = adminLanguage.equals("en", ignoreCase = true)
+    val isHi = adminLanguage.equals("hi", ignoreCase = true)
+
+    fun saveAllTaught(updatedNotes: String, updatedList: List<TaughtQaEntry>, toastMsg: String) {
+        val serialized = serializeTaughtQaList(updatedList)
+        scope.launch {
+            preferences.saveTaughtKnowledge(updatedNotes, serialized)
+        }
+        onSaveFullConfig(
+            appConfig.copy(
+                brstiKnowledgeNotes = updatedNotes.trim().take(2000),
+                brstiCustomQaJson = serialized
+            ),
+            toastMsg
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            borderColors = listOf(NeonCyan, ElectricViolet)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.School, contentDescription = null, tint = NeonCyan)
+                    Text(
+                        text = when {
+                            isEn -> "Teach Brsti — Permanent Memory"
+                            isHi -> "बृष्टि को सिखाएं — स्थायी मेमोरी"
+                            else -> "বৃষ্টিকে শেখান — স্থায়ী মেমোরি"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = when {
+                        isEn -> "Anything you save here syncs live to ALL users' phones. Brsti remembers it in every chat, both online and offline."
+                        isHi -> "यहाँ जो कुछ भी सेव करेंगे वह सभी यूज़र्स के फ़ोन में लाइव सिंक होगा और ऑनलाइन व ऑफ़लाइन दोनों में याद रहेगा।"
+                        else -> "এখানে আপনি যা কিছু শেখাবেন, তা সব ইউজারের ফোনে লাইভ সিঙ্ক হবে। বৃষ্টি অনলাইন ও অফলাইন — সব সময় এগুলো মনে রেখে কথা বলবে।"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    lineHeight = 17.sp
+                )
+
+                OutlinedTextField(
+                    value = notesText,
+                    onValueChange = { notesText = it.take(2000) },
+                    label = {
+                        Text(
+                            when {
+                                isEn -> "Rules, facts & behavior instructions"
+                                isHi -> "नियम, जानकारी और व्यवहार निर्देश"
+                                else -> "স্থায়ী তথ্য, নিয়ম ও আচরণ নির্দেশনা"
+                            }
+                        )
+                    },
+                    placeholder = {
+                        Text(
+                            when {
+                                isEn -> "e.g., Always introduce yourself as created by Swapnil. Be extra polite..."
+                                isHi -> "जैसे: हमेशा बताओ कि तुम्हें स्वप्निल ने बनाया है..."
+                                else -> "যেমন: তোমাকে স্বপ্নিল তৈরি করেছে। সবার সাথে মিষ্টি বাংলায় কথা বলবে..."
+                            }
+                        )
+                    },
+                    minLines = 4,
+                    maxLines = 8,
+                    colors = adminFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_teach_notes_input")
+                )
+
+                Text(
+                    text = "${notesText.length} / 2000",
+                    fontSize = 11.sp,
+                    color = TextSecondary
+                )
+
+                Button(
+                    onClick = {
+                        saveAllTaught(
+                            updatedNotes = notesText,
+                            updatedList = qaList,
+                            toastMsg = when {
+                                isEn -> "Brsti memory saved & synced live to all users!"
+                                isHi -> "बृष्टि की मेमोरी सेव होकर सभी यूज़र्स में सिंक हो गई!"
+                                else -> "বৃষ্টির মেমোরি সেভ হয়েছে এবং সব ইউজারের ফোনে সিঙ্ক হয়েছে!"
+                            }
+                        )
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("admin_save_teach_notes_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = ObsidianDeep)
+                ) {
+                    Icon(Icons.Default.Save, contentDescription = null)
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(
+                        when {
+                            isEn -> "Save Memory for All Users"
+                            isHi -> "सभी यूज़र्स के लिए मेमोरी सेव करें"
+                            else -> "সব ইউজারের জন্য মেমোরি সেভ করুন"
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // Structured Q&A Teaching Card
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            borderColors = listOf(EmeraldPulse, NeonCyan)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = when {
+                        isEn -> "Teach Exact Question & Answer (${qaList.size}/40)"
+                        isHi -> "सटीक प्रश्न-उत्तर सिखाएं (${qaList.size}/40)"
+                        else -> "নতুন প্রশ্ন ও উত্তর শেখান (${qaList.size}/40)"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = when {
+                        isEn -> "When any user asks this question (even offline), Brsti replies with your exact taught answer."
+                        isHi -> "जब भी कोई यूज़र यह सवाल पूछेगा (ऑफ़लाइन में भी), बृष्टि यही सिखाया हुआ जवाब देगी।"
+                        else -> "যেকোনো ইউজার এই প্রশ্ন করলে (অফলাইনেও!) বৃষ্টি ঠিক আপনার শেখানো উত্তরটিই বলবে।"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+
+                OutlinedTextField(
+                    value = newQuestion,
+                    onValueChange = { newQuestion = it.take(180) },
+                    label = {
+                        Text(
+                            when {
+                                isEn -> "User Question (e.g., Who made you?)"
+                                isHi -> "यूज़र का सवाल (जैसे: तुम्हें किसने बनाया?)"
+                                else -> "ইউজারের প্রশ্ন (যেমন: তোমাকে কে বানিয়েছে?)"
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    colors = adminFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_teach_question_input")
+                )
+
+                OutlinedTextField(
+                    value = newAnswer,
+                    onValueChange = { newAnswer = it.take(420) },
+                    label = {
+                        Text(
+                            when {
+                                isEn -> "Brsti's Answer"
+                                isHi -> "बृष्टि का जवाब"
+                                else -> "বৃষ্টির উত্তর"
+                            }
+                        )
+                    },
+                    minLines = 2,
+                    maxLines = 4,
+                    colors = adminFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_teach_answer_input")
+                )
+
+                Button(
+                    onClick = {
+                        val q = newQuestion.trim()
+                        val a = newAnswer.trim()
+                        if (q.isNotBlank() && a.isNotBlank()) {
+                            val updated = listOf(
+                                TaughtQaEntry(
+                                    id = UUID.randomUUID().toString().take(8),
+                                    question = q,
+                                    answer = a
+                                )
+                            ) + qaList
+                            qaList = updated.take(40)
+                            newQuestion = ""
+                            newAnswer = ""
+                            saveAllTaught(
+                                updatedNotes = notesText,
+                                updatedList = qaList,
+                                toastMsg = when {
+                                    isEn -> "Taught Q&A added & synced live!"
+                                    isHi -> "नया प्रश्न-उत्तर जोड़कर सिंक कर दिया गया!"
+                                    else -> "নতুন প্রশ্ন-উত্তর শেখানো ও সিঙ্ক করা হয়েছে!"
+                                }
+                            )
+                        }
+                    },
+                    enabled = !isBusy && newQuestion.isNotBlank() && newAnswer.isNotBlank() && qaList.size < 40,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("admin_teach_add_qa_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPulse, contentColor = ObsidianDeep)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text(
+                        when {
+                            isEn -> "Teach & Sync Now"
+                            isHi -> "सिखाएं और सिंक करें"
+                            else -> "শেখান ও লাইভ সিঙ্ক করুন"
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                qaList.forEach { entry ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = ObsidianSurfaceElevated,
+                        border = BorderStroke(1.dp, ObsidianBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = "Q: ${entry.question}",
+                                    color = NeonCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    text = "A: ${entry.answer}",
+                                    color = TextPrimary,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 17.sp
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val updated = qaList.filterNot { it.id == entry.id }
+                                    qaList = updated
+                                    saveAllTaught(
+                                        updatedNotes = notesText,
+                                        updatedList = updated,
+                                        toastMsg = when {
+                                            isEn -> "Removed taught Q&A."
+                                            isHi -> "सिखाया गया प्रश्न-उत्तर हटाया गया।"
+                                            else -> "শেখানো প্রশ্ন-উত্তর মুছে ফেলা হয়েছে।"
+                                        }
+                                    )
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete Q&A", tint = CrimsonAlert)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Cute Gemini Live Neural Voice Verification Card
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            borderColors = listOf(SolarAmber, NeonCyan)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.VolumeUp, contentDescription = null, tint = SolarAmber)
+                    Text(
+                        text = when {
+                            isEn -> "Test Gemini Live Cute Voice"
+                            isHi -> "Gemini लाइव क्यूट वॉइस टेस्ट"
+                            else -> "জেমিনি লাইভ কিউট ভয়েস টেস্ট"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                val sampleText = qaList.firstOrNull()?.answer?.take(120) ?: when (savedAppLang) {
+                    "en" -> "Hello! I am Brsti Ai, speaking live with my sweet Gemini neural voice."
+                    "hi" -> "हेलो! मैं बृष्टि एआई हूँ, और मैं अपनी प्यारी जेमिनी लाइव आवाज़ में बोल रही हूँ।"
+                    else -> "হ্যালো! আমি বৃষ্টি এআই। এখন আমি আমার মিষ্টি জেমিনি লাইভ ভয়েসে তোমার সাথে কথা বলছি।"
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        isTestingVoice = true
+                        voiceDiagStatus = "Testing Gemini Live neural voice..."
+                        scope.launch {
+                            val key = savedUserKey.ifBlank { savedStudioKey }
+                            val played = geminiTts.speakExpressive(
+                                text = sampleText,
+                                presetKey = savedVoicePreset,
+                                languageCode = savedAppLang,
+                                girlfriendMode = false,
+                                userApiKey = key,
+                                onStarted = {},
+                                onFinished = { isTestingVoice = false }
+                            )
+                            voiceDiagStatus = if (played) {
+                                val src = when (geminiTts.lastUsedProvider) {
+                                    "rest" -> "Gemini REST Live Neural Voice"
+                                    "ailogic" -> "Firebase AI Logic Gemini Live Voice"
+                                    "cache" -> "Gemini Neural Cached Clip"
+                                    else -> "Gemini Neural Voice"
+                                }
+                                "✓ Active: $src"
+                            } else {
+                                "✗ Fallback (${geminiTts.lastFailureReason.ifBlank { "check internet or API key" }})"
+                            }
+                            if (!played) isTestingVoice = false
+                        }
+                    },
+                    enabled = !isTestingVoice,
+                    border = BorderStroke(1.dp, SolarAmber),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("admin_test_gemini_voice_button")
+                ) {
+                    if (isTestingVoice) {
+                        CircularProgressIndicator(
+                            color = SolarAmber,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(Icons.Default.VolumeUp, contentDescription = null, tint = SolarAmber)
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(
+                            when {
+                                isEn -> "Play Live Voice Test"
+                                isHi -> "लाइव वॉइस टेस्ट सुनें"
+                                else -> "লাইভ কিউট ভয়েস শুনে দেখুন"
+                            },
+                            color = SolarAmber,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                if (voiceDiagStatus.isNotBlank()) {
+                    Text(
+                        text = voiceDiagStatus,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (voiceDiagStatus.startsWith("✓")) EmeraldPulse else CrimsonAlert
+                    )
                 }
             }
         }

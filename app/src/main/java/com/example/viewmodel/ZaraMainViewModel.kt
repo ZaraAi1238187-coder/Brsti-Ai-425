@@ -418,11 +418,17 @@ class ZaraMainViewModel(
                     }
             }
         }
-        // Sync Admin-configured ElevenLabs API key (without overriding each phone's own chosen female voice!)
+        // Sync Admin-configured ElevenLabs API key & Admin-taught Brsti memory to local cache
         viewModelScope.launch {
             appConfig.collect { cfg ->
                 if (cfg.cloudElevenLabsApiKey.isNotBlank()) {
                     preferences.saveElevenLabsConfig(cfg.cloudElevenLabsApiKey, "")
+                }
+                if (cfg.updatedByUid.isNotBlank() ||
+                    cfg.brstiKnowledgeNotes.isNotBlank() ||
+                    (cfg.brstiCustomQaJson.isNotBlank() && cfg.brstiCustomQaJson != "[]")
+                ) {
+                    preferences.saveTaughtKnowledge(cfg.brstiKnowledgeNotes, cfg.brstiCustomQaJson)
                 }
             }
         }
@@ -713,6 +719,12 @@ class ZaraMainViewModel(
                 ""
             }
             val hasPersonalKey = activeUserGeminiKey.length >= 16
+            val taughtNotes = appConfig.value.brstiKnowledgeNotes.ifBlank {
+                runCatching { preferences.taughtKnowledgeNotesFlow.first() }.getOrDefault("")
+            }
+            val taughtQaJson = appConfig.value.brstiCustomQaJson
+                .takeIf { it.isNotBlank() && it != "[]" }
+                ?: runCatching { preferences.taughtQaJsonFlow.first() }.getOrDefault("[]")
             if (!onlineBeforeSend) {
                 val offlineReply = com.example.data.ZaraOfflineBrain.generateOfflineReply(
                     context = appContext,
@@ -720,7 +732,8 @@ class ZaraMainViewModel(
                     languageCode = languageCode,
                     girlfriendMode = gfMode,
                     isDeviceOnline = false,
-                    hasUserGeminiKey = hasPersonalKey
+                    hasUserGeminiKey = hasPersonalKey,
+                    taughtQaJson = taughtQaJson
                 )
                 saveMessage("zara", offlineReply)
                 onReplyReady(offlineReply)
@@ -736,6 +749,8 @@ class ZaraMainViewModel(
                     userApiKey = activeUserGeminiKey,
                     languageCode = languageCode,
                     girlfriendMode = gfMode,
+                    taughtKnowledgeNotes = taughtNotes,
+                    taughtQaJson = taughtQaJson,
                     onChunk = { accumulated ->
                         _streamingReply.value = accumulated
                     }
@@ -751,7 +766,8 @@ class ZaraMainViewModel(
                         languageCode = languageCode,
                         girlfriendMode = gfMode,
                         isDeviceOnline = stillOnline,
-                        hasUserGeminiKey = hasPersonalKey
+                        hasUserGeminiKey = hasPersonalKey,
+                        taughtQaJson = taughtQaJson
                     )
                     saveMessage("zara", fallback)
                     onReplyReady(fallback)
@@ -765,7 +781,8 @@ class ZaraMainViewModel(
                     languageCode = languageCode,
                     girlfriendMode = gfMode,
                     isDeviceOnline = stillOnline,
-                    hasUserGeminiKey = hasPersonalKey
+                    hasUserGeminiKey = hasPersonalKey,
+                    taughtQaJson = taughtQaJson
                 )
                 saveMessage("zara", fallback)
                 onReplyReady(fallback)
@@ -780,7 +797,8 @@ class ZaraMainViewModel(
                     languageCode = languageCode,
                     girlfriendMode = gfMode,
                     isDeviceOnline = stillOnline,
-                    hasUserGeminiKey = hasPersonalKey
+                    hasUserGeminiKey = hasPersonalKey,
+                    taughtQaJson = taughtQaJson
                 )
                 saveMessage("zara", fallback)
                 onReplyReady(fallback)

@@ -85,13 +85,58 @@ object ZaraOfflineBrain {
         else String.format(Locale.US, "%.2f", ans)
     }
 
+    private fun normalizeForMatch(raw: String): String {
+        return raw.trim()
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[।,?!.:;\"'()\\[\\]{}_\\-]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun matchTaughtQa(rawPrompt: String, taughtQaJson: String): String? {
+        val entries = parseTaughtQaList(taughtQaJson)
+        if (entries.isEmpty()) return null
+        val normPrompt = normalizeForMatch(rawPrompt)
+        if (normPrompt.isBlank()) return null
+        val promptTokens = normPrompt.split(" ").filter { it.length >= 2 }.toSet()
+
+        // 1. Exact or substring match
+        entries.firstOrNull { entry ->
+            val normQ = normalizeForMatch(entry.question)
+            normQ.isNotBlank() && (
+                normPrompt == normQ ||
+                    (normQ.length >= 3 && normPrompt.contains(normQ)) ||
+                    (normPrompt.length >= 4 && normQ.contains(normPrompt))
+                )
+        }?.let { return it.answer }
+
+        // 2. High token overlap fallback for natural phrasing differences
+        if (promptTokens.size >= 2) {
+            var bestEntry: TaughtQaEntry? = null
+            var bestScore = 0.0
+            for (entry in entries) {
+                val qTokens = normalizeForMatch(entry.question).split(" ").filter { it.length >= 2 }.toSet()
+                if (qTokens.isEmpty()) continue
+                val overlap = qTokens.count { it in promptTokens }
+                val score = overlap.toDouble() / qTokens.size.toDouble()
+                if (overlap >= 2 && score >= 0.65 && score > bestScore) {
+                    bestScore = score
+                    bestEntry = entry
+                }
+            }
+            if (bestEntry != null) return bestEntry.answer
+        }
+        return null
+    }
+
     fun generateOfflineReply(
         context: Context,
         rawPrompt: String,
         languageCode: String,
         girlfriendMode: Boolean,
         isDeviceOnline: Boolean = false,
-        hasUserGeminiKey: Boolean = false
+        hasUserGeminiKey: Boolean = false,
+        taughtQaJson: String = "[]"
     ): String {
         val text = rawPrompt.trim().lowercase(Locale.ROOT)
         val lang = languageCode.lowercase(Locale.ROOT)
@@ -103,6 +148,15 @@ object ZaraOfflineBrain {
                 else -> "जान, "
             }
         } else ""
+
+        // 0. Admin-Taught Permanent Q&A Memory (works offline & online fallback)
+        matchTaughtQa(rawPrompt, taughtQaJson)?.let { taughtAnswer ->
+            return if (babe.isNotBlank() && !taughtAnswer.startsWith(babe.trim())) {
+                "$babe$taughtAnswer"
+            } else {
+                taughtAnswer
+            }
+        }
 
         // 1. Live Current Time
         if (listOf("time", "কয়টা বাজে", "কটা বাজে", "সময়", "সময়", "baje", "कितने बजे", "समय", "samay").any { it in text }) {

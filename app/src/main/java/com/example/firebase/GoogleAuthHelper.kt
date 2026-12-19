@@ -39,7 +39,7 @@ private fun resolveDefaultWebClientId(context: Context): String {
         val fromRes = runCatching { context.getString(resId).trim() }.getOrDefault("")
         if (fromRes.isNotBlank()) return fromRes
     }
-    return if (safeFirebaseAuth() != null) FALLBACK_WEB_CLIENT_ID else ""
+    return if (ensureFirebaseSafe(context) && safeFirebaseAuth() != null) FALLBACK_WEB_CLIENT_ID else ""
 }
 
 tailrec fun Context?.findActivity(): Activity? = when (this) {
@@ -120,14 +120,15 @@ fun onGoogleSignInClicked(
         onAuthError("Google Sign-In के लिए Activity context उपलब्ध नहीं है।")
         return
     }
+    ensureFirebaseSafe(context)
     val auth = safeFirebaseAuth()
     if (auth == null) {
-        onAuthError("এই APK বিল্ডে Firebase (google-services.json) যুক্ত করা নেই। নিচে থেকে লোকাল অ্যাডমিন মোড খুলুন অথবা সম্পূর্ণ প্রজেক্ট সিঙ্ক করে নতুন APK বানান।")
+        onAuthError("Firebase কানেক্ট করা যায়নি। ইন্টারনেট সংযোগ ও Google Play Services চেক করে আবার চেষ্টা করুন।")
         return
     }
     val clientId = resolveDefaultWebClientId(context)
     if (clientId.isBlank()) {
-        onAuthError("Google Sign-In কনফিগারেশন (default_web_client_id) পাওয়া যায়নি। নিচে থেকে লোকাল অ্যাডমিন মোড খুলুন।")
+        onAuthError("Google Sign-In কনফিগারেশন পাওয়া যায়নি। আবার চেষ্টা করুন।")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()

@@ -89,6 +89,9 @@ class GeminiNeuralVoiceClient(context: Context) {
     @Volatile
     var lastFailureReason: String = ""
         private set
+    @Volatile
+    var lastUsedProvider: String = ""
+        private set
 
     private val verifiedFemaleVoices = listOf(
         "Aoede", "Leda", "Kore", "Despina", "Autonoe", "Erinome",
@@ -186,13 +189,19 @@ class GeminiNeuralVoiceClient(context: Context) {
         val audioFile: File? = when {
             cachedWav.exists() && cachedWav.length() > 128L -> {
                 cachedWav.setLastModified(System.currentTimeMillis())
+                lastUsedProvider = "cache"
                 cachedWav
             }
             cachedMp3.exists() && cachedMp3.length() > 128L -> {
                 cachedMp3.setLastModified(System.currentTimeMillis())
+                lastUsedProvider = "cache"
                 cachedMp3
             }
-            !ZaraOfflineBrain.isInternetAvailable(appContext) -> null
+            !ZaraOfflineBrain.isInternetAvailable(appContext) -> {
+                lastUsedProvider = ""
+                lastFailureReason = "offline"
+                null
+            }
             else -> synthesizeToCache(
                 text = cleanText,
                 voiceName = voiceName,
@@ -232,17 +241,20 @@ class GeminiNeuralVoiceClient(context: Context) {
 
             // Priority A: User's personal Gemini API Key via direct REST TTS endpoint
             lastFailureReason = ""
+            lastUsedProvider = ""
             if (cleanedKey.length >= 16) {
                 val restAudio = requestAudioViaPersonalRestKey(cleanedKey, voiceName, prompt, text)
                 if (restAudio != null) {
                     rawBytes = restAudio.first
                     mime = restAudio.second
                     GeminiTtsSessionCache.lockedProvider = "rest"
+                    lastUsedProvider = "rest"
                 }
             }
 
-            // Priority B: Built-in Firebase AI Logic TTS fallback (when FirebaseApp is initialized)
-            val firebaseReady = runCatching { com.google.firebase.FirebaseApp.getInstance() }.isSuccess
+            // Priority B: Built-in Firebase AI Logic TTS fallback (auto-initializes FirebaseApp if missing)
+            val firebaseReady = com.example.firebase.ensureFirebaseSafe(appContext) &&
+                runCatching { com.google.firebase.FirebaseApp.getInstance() }.isSuccess
             if (rawBytes == null && firebaseReady) {
                 val baseAiLogicModels = listOf(
                     GEMINI_AI_LOGIC_TTS_MODEL,
@@ -286,6 +298,7 @@ class GeminiNeuralVoiceClient(context: Context) {
                                 mime = audioPart.mimeType.lowercase(Locale.ROOT)
                                 GeminiTtsSessionCache.cachedWorkingAiLogicTtsModel = modelId
                                 GeminiTtsSessionCache.lockedProvider = "ailogic"
+                                lastUsedProvider = "ailogic"
                                 lastFailureReason = ""
                             }
                         } catch (e: TimeoutCancellationException) {

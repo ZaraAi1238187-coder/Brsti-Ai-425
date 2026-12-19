@@ -36,7 +36,12 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded",
 )
 
-private fun buildZaraSystemPrompt(languageCode: String, girlfriendMode: Boolean): String {
+private fun buildZaraSystemPrompt(
+    languageCode: String,
+    girlfriendMode: Boolean,
+    taughtKnowledgeNotes: String = "",
+    taughtQaJson: String = "[]"
+): String {
     val lang = languageCode.lowercase()
     val personaRules = when (lang) {
         "bn" -> if (girlfriendMode) {
@@ -125,7 +130,25 @@ Strict Language & Formatting Rules (100% Roman Hinglish):
         """.trimIndent()
     }
 
-    return "$personaRules\n\n$languageAndFormatRules"
+    val cleanNotes = taughtKnowledgeNotes.trim().take(2000)
+    val qaEntries = parseTaughtQaList(taughtQaJson).take(40)
+    val taughtBlock = buildString {
+        if (cleanNotes.isNotBlank() || qaEntries.isNotEmpty()) {
+            append("\n\nADMIN-TAUGHT PERMANENT MEMORY & RULES (Always remember and follow these accurately with every user):")
+            if (cleanNotes.isNotBlank()) {
+                append("\n")
+                append(cleanNotes)
+            }
+            if (qaEntries.isNotEmpty()) {
+                append("\nTaught Question-Answer Facts (use these exact facts whenever asked similar questions):")
+                qaEntries.forEach { entry ->
+                    append("\n- Q: ").append(entry.question).append(" | A: ").append(entry.answer)
+                }
+            }
+        }
+    }
+
+    return "$personaRules\n\n$languageAndFormatRules$taughtBlock"
 }
 
 private fun cleanZaraReply(raw: String): String {
@@ -152,9 +175,12 @@ class ZaraAiEngine {
         modelName: String,
         level: ThinkingLevel,
         languageCode: String,
-        girlfriendMode: Boolean
+        girlfriendMode: Boolean,
+        taughtKnowledgeNotes: String = "",
+        taughtQaJson: String = "[]"
     ): GenerativeModel {
-        val cacheKey = "${modelName}_${languageCode}_${girlfriendMode}"
+        val taughtHash = "${taughtKnowledgeNotes.trim()}|${taughtQaJson.trim()}".hashCode()
+        val cacheKey = "${modelName}_${languageCode}_${girlfriendMode}_$taughtHash"
         return synchronized(modelCache) {
             modelCache.getOrPut(cacheKey) {
                 Firebase.ai.generativeModel(
@@ -165,7 +191,14 @@ class ZaraAiEngine {
                         }
                     },
                     systemInstruction = content {
-                        text(buildZaraSystemPrompt(languageCode, girlfriendMode))
+                        text(
+                            buildZaraSystemPrompt(
+                                languageCode = languageCode,
+                                girlfriendMode = girlfriendMode,
+                                taughtKnowledgeNotes = taughtKnowledgeNotes,
+                                taughtQaJson = taughtQaJson
+                            )
+                        )
                     }
                 )
             }
@@ -191,6 +224,8 @@ class ZaraAiEngine {
     private suspend fun <T> runWithFallback(
         languageCode: String,
         girlfriendMode: Boolean,
+        taughtKnowledgeNotes: String = "",
+        taughtQaJson: String = "[]",
         block: suspend (GenerativeModel) -> T
     ): T {
         if (!isFirebaseInitialized()) {
@@ -200,13 +235,17 @@ class ZaraAiEngine {
             modelName = "gemini-3.5-flash-lite",
             level = ThinkingLevel.MINIMAL,
             languageCode = languageCode,
-            girlfriendMode = girlfriendMode
+            girlfriendMode = girlfriendMode,
+            taughtKnowledgeNotes = taughtKnowledgeNotes,
+            taughtQaJson = taughtQaJson
         )
         val fallback = getOrCreateModel(
             modelName = "gemini-4-hydrogen",
             level = ThinkingLevel.LOW,
             languageCode = languageCode,
-            girlfriendMode = girlfriendMode
+            girlfriendMode = girlfriendMode,
+            taughtKnowledgeNotes = taughtKnowledgeNotes,
+            taughtQaJson = taughtQaJson
         )
         try {
             return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
@@ -230,6 +269,8 @@ class ZaraAiEngine {
         userApiKey: String = "",
         languageCode: String = "bn",
         girlfriendMode: Boolean = false,
+        taughtKnowledgeNotes: String = "",
+        taughtQaJson: String = "[]",
         onChunk: (accumulatedText: String) -> Unit
     ): String {
         val cleanedKey = extractCleanGeminiApiKey(userApiKey)
@@ -239,7 +280,12 @@ class ZaraAiEngine {
                     apiKey = cleanedKey,
                     historyMessages = historyMessages,
                     userPrompt = userPrompt,
-                    systemPromptText = buildZaraSystemPrompt(languageCode, girlfriendMode)
+                    systemPromptText = buildZaraSystemPrompt(
+                        languageCode = languageCode,
+                        girlfriendMode = girlfriendMode,
+                        taughtKnowledgeNotes = taughtKnowledgeNotes,
+                        taughtQaJson = taughtQaJson
+                    )
                 )
                 if (directReply.isNotBlank()) {
                     val cleaned = cleanZaraReply(directReply)
@@ -260,7 +306,12 @@ class ZaraAiEngine {
                 content(role) { text(msg.content) }
             }
 
-        return runWithFallback(languageCode, girlfriendMode) { model ->
+        return runWithFallback(
+            languageCode = languageCode,
+            girlfriendMode = girlfriendMode,
+            taughtKnowledgeNotes = taughtKnowledgeNotes,
+            taughtQaJson = taughtQaJson
+        ) { model ->
             val chat = model.startChat(history = recentHistory)
             val accumulated = StringBuilder()
             chat.sendMessageStream(userPrompt).collect { chunk ->

@@ -690,6 +690,9 @@ class ZaraFloatingOverlayService : Service() {
                 voiceController?.configureGeminiApiKey(userKey)
             }
             val hasUserKey = userKey.length >= 16
+            com.example.firebase.ensureFirebaseSafe(applicationContext)
+            val taughtNotes = runCatching { prefs?.taughtKnowledgeNotesFlow?.first().orEmpty() }.getOrDefault("")
+            val taughtQaJson = runCatching { prefs?.taughtQaJsonFlow?.first().orEmpty() }.getOrDefault("[]")
             try {
                 val onlineNow = ZaraOfflineBrain.isInternetAvailable(applicationContext)
                 val reply = if (onlineNow) {
@@ -699,6 +702,8 @@ class ZaraFloatingOverlayService : Service() {
                         userApiKey = userKey,
                         languageCode = languageCode,
                         girlfriendMode = girlfriendMode,
+                        taughtKnowledgeNotes = taughtNotes,
+                        taughtQaJson = taughtQaJson,
                         onChunk = {}
                     ).ifBlank {
                         ZaraOfflineBrain.generateOfflineReply(
@@ -707,7 +712,8 @@ class ZaraFloatingOverlayService : Service() {
                             languageCode = languageCode,
                             girlfriendMode = girlfriendMode,
                             isDeviceOnline = ZaraOfflineBrain.isInternetAvailable(applicationContext),
-                            hasUserGeminiKey = hasUserKey
+                            hasUserGeminiKey = hasUserKey,
+                            taughtQaJson = taughtQaJson
                         )
                     }
                 } else {
@@ -717,7 +723,8 @@ class ZaraFloatingOverlayService : Service() {
                         languageCode = languageCode,
                         girlfriendMode = girlfriendMode,
                         isDeviceOnline = false,
-                        hasUserGeminiKey = hasUserKey
+                        hasUserGeminiKey = hasUserKey,
+                        taughtQaJson = taughtQaJson
                     )
                 }
                 if (reply.isNotBlank()) {
@@ -733,7 +740,8 @@ class ZaraFloatingOverlayService : Service() {
                     languageCode = languageCode,
                     girlfriendMode = girlfriendMode,
                     isDeviceOnline = stillOnline,
-                    hasUserGeminiKey = hasUserKey
+                    hasUserGeminiKey = hasUserKey,
+                    taughtQaJson = taughtQaJson
                 )
                 mainHandler.post {
                     voiceController?.speakHindi(fallbackReply)

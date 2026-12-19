@@ -145,6 +145,8 @@ data class AppConfig(
     val requiredAppVersionCode: Long = 1L,
     val updateDownloadUrl: String = "",
     val updateRequiredMessage: String = "Brsti Ai-এর নতুন ভার্সন এসেছে! পুরনো ভার্সনটি বন্ধ করা হয়েছে। চালিয়ে যেতে নিচের বাটনে ট্যাপ করে নতুন ভার্সন ডাউনলোড করুন।",
+    val brstiKnowledgeNotes: String = "",
+    val brstiCustomQaJson: String = "[]",
     val updatedByUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -283,4 +285,43 @@ fun serializePremiumButtonLocks(map: Map<String, Boolean>): String {
         if (k.isNotBlank()) obj.put(k.take(50), v)
     }
     return obj.toString()
+}
+
+data class TaughtQaEntry(
+    val id: String,
+    val question: String,
+    val answer: String
+)
+
+fun parseTaughtQaList(json: String): List<TaughtQaEntry> {
+    if (json.isBlank() || json == "[]") return emptyList()
+    return try {
+        val arr = JSONArray(json)
+        List(arr.length()) { i ->
+            val obj = arr.getJSONObject(i)
+            TaughtQaEntry(
+                id = obj.optString("id", "qa_$i"),
+                question = obj.optString("q", "").trim(),
+                answer = obj.optString("a", "").trim()
+            )
+        }.filter { it.question.isNotBlank() && it.answer.isNotBlank() }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+fun serializeTaughtQaList(entries: List<TaughtQaEntry>): String {
+    val arr = JSONArray()
+    entries
+        .filter { it.question.isNotBlank() && it.answer.isNotBlank() }
+        .take(40)
+        .forEach { entry ->
+            arr.put(
+                JSONObject()
+                    .put("id", entry.id.take(24))
+                    .put("q", entry.question.trim().take(180))
+                    .put("a", entry.answer.trim().take(420))
+            )
+        }
+    return arr.toString()
 }

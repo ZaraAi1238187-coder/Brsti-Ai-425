@@ -877,6 +877,8 @@ class ZaraFirestoreRepository(
                 "requiredAppVersionCode" to config.requiredAppVersionCode.coerceIn(1L, 9999L),
                 "updateDownloadUrl" to cleanUpdateUrl,
                 "updateRequiredMessage" to config.updateRequiredMessage.trim().take(350),
+                "brstiKnowledgeNotes" to config.brstiKnowledgeNotes.trim().take(2000),
+                "brstiCustomQaJson" to config.brstiCustomQaJson.take(8000),
                 "updatedByUid" to adminUid,
                 "updatedAt" to FieldValue.serverTimestamp()
             )

@@ -84,7 +84,10 @@ fun SecretAdminGateScreen(
 
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSigningIn by remember { mutableStateOf(false) }
-    val firebaseAvailable = remember { com.example.firebase.safeFirebaseAuth() != null }
+    val firebaseAvailable = remember(context) {
+        com.example.firebase.ensureFirebaseSafe(context) &&
+            com.example.firebase.safeFirebaseAuth() != null
+    }
 
     // Automatically open Admin Panel once verified Admin Google account is confirmed
     LaunchedEffect(isVerifiedAdmin) {
@@ -185,7 +188,7 @@ fun SecretAdminGateScreen(
 
                     if (!firebaseAvailable) {
                         Text(
-                            text = "এই APK বিল্ডে Firebase (google-services.json) যুক্ত করা নেই, তাই অ্যাডমিন Gmail যাচাই করা যাচ্ছে না। সঠিক google-services.json সহ নতুন APK বিল্ড করুন।",
+                            text = "Firebase চালু করা যাচ্ছে না। ইন্টারনেট ও Google Play Services চেক করে অ্যাপটি আবার চালু করুন।",
                             fontFamily = PlusJakartaSansFontFamily,
                             fontSize = 12.5.sp,
                             color = CrimsonAlert,

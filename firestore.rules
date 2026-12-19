@@ -105,6 +105,8 @@ service cloud.firestore {
         (!('requiredAppVersionCode' in data) || (data.requiredAppVersionCode is int && data.requiredAppVersionCode >= 1 && data.requiredAppVersionCode <= 9999)) &&
         (!('updateDownloadUrl' in data) || isValidOptionalUrl(data.updateDownloadUrl)) &&
         (!('updateRequiredMessage' in data) || (data.updateRequiredMessage is string && data.updateRequiredMessage.size() <= 350)) &&
+        (!('brstiKnowledgeNotes' in data) || (data.brstiKnowledgeNotes is string && data.brstiKnowledgeNotes.size() <= 2000)) &&
+        (!('brstiCustomQaJson' in data) || (data.brstiCustomQaJson is string && data.brstiCustomQaJson.size() <= 8000)) &&
         data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;

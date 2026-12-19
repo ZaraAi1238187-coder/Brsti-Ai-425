@@ -66,6 +66,8 @@ class ZaraPreferences(context: Context) {
         val LAST_REMOTE_COMMAND_ID = stringPreferencesKey("last_remote_command_id_v1")
         val LAST_BROADCAST_ID = stringPreferencesKey("last_broadcast_id_v1")
         val LOCAL_ADMIN_VERIFIED = booleanPreferencesKey("local_admin_verified_v1")
+        val TAUGHT_KNOWLEDGE_NOTES = stringPreferencesKey("brsti_taught_knowledge_notes_v1")
+        val TAUGHT_QA_JSON = stringPreferencesKey("brsti_taught_qa_json_v1")
     }
 
     private val onboardingMarkerFile: File
@@ -239,6 +241,12 @@ class ZaraPreferences(context: Context) {
     val lastBroadcastIdFlow: Flow<String> = appContext.zaraDataStore.data
         .map { prefs -> prefs[Keys.LAST_BROADCAST_ID].orEmpty() }
 
+    val taughtKnowledgeNotesFlow: Flow<String> = appContext.zaraDataStore.data
+        .map { prefs -> prefs[Keys.TAUGHT_KNOWLEDGE_NOTES].orEmpty() }
+
+    val taughtQaJsonFlow: Flow<String> = appContext.zaraDataStore.data
+        .map { prefs -> prefs[Keys.TAUGHT_QA_JSON].orEmpty().ifBlank { "[]" } }
+
     val localMemoriesFlow: Flow<List<String>> = appContext.zaraDataStore.data
         .map { prefs -> parseStringList(prefs[Keys.LOCAL_MEMORIES_JSON]) }
 
@@ -349,6 +357,13 @@ class ZaraPreferences(context: Context) {
     suspend fun setLastBroadcastId(broadcastId: String) {
         appContext.zaraDataStore.edit { prefs ->
             prefs[Keys.LAST_BROADCAST_ID] = broadcastId
+        }
+    }
+
+    suspend fun saveTaughtKnowledge(notes: String, qaJson: String) {
+        appContext.zaraDataStore.edit { prefs ->
+            prefs[Keys.TAUGHT_KNOWLEDGE_NOTES] = notes.trim().take(2000)
+            prefs[Keys.TAUGHT_QA_JSON] = qaJson.ifBlank { "[]" }.take(8000)
         }
     }
 

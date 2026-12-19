@@ -6,6 +6,7 @@ import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
@@ -20,12 +21,40 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+// Public Firebase client configuration matching google-services.json.
+// Ensures Firebase Auth, Firestore, and AI Logic initialize cleanly even if a CI/GitHub
+// APK build ran without bundling app/google-services.json resources.
+private const val FALLBACK_PROJECT_ID = "gen-lang-client-0881797272"
+private const val FALLBACK_APPLICATION_ID = "1:323139697268:android:3093c239219c3e81a1ef21"
+private const val FALLBACK_API_KEY = "AIzaSyCFWh4jVy_5f0Wu23RXbomElNTlBsRRGr4"
+private const val FALLBACK_STORAGE_BUCKET = "gen-lang-client-0881797272.firebasestorage.app"
+private const val FALLBACK_GCM_SENDER_ID = "323139697268"
+private const val FALLBACK_FIRESTORE_DB_ID =
+    "ai-studio-android-zaraai-5ef24daf-a835-4b9a-b61c-c2e23820105b"
+
 fun ensureFirebaseSafe(context: Context): Boolean {
+    val appContext = context.applicationContext ?: context
     return try {
-        if (FirebaseApp.getApps(context).isNotEmpty()) {
+        if (FirebaseApp.getApps(appContext).isNotEmpty()) {
             true
         } else {
-            FirebaseApp.initializeApp(context) != null
+            val defaultApp = runCatching { FirebaseApp.initializeApp(appContext) }.getOrNull()
+            if (defaultApp != null) {
+                true
+            } else {
+                val options = FirebaseOptions.Builder()
+                    .setProjectId(FALLBACK_PROJECT_ID)
+                    .setApplicationId(FALLBACK_APPLICATION_ID)
+                    .setApiKey(FALLBACK_API_KEY)
+                    .setStorageBucket(FALLBACK_STORAGE_BUCKET)
+                    .setGcmSenderId(FALLBACK_GCM_SENDER_ID)
+                    .build()
+                val initialized = FirebaseApp.initializeApp(appContext, options) != null
+                if (initialized) {
+                    Log.i(TAG, "FirebaseApp initialized via built-in FirebaseOptions fallback.")
+                }
+                initialized
+            }
         }
     } catch (t: Throwable) {
         Log.w(TAG, "FirebaseApp unavailable in this build: ${t.message}")
@@ -40,7 +69,7 @@ fun safeFirebaseAuth(): FirebaseAuth? = runCatching {
 
 fun safeFirebaseFirestore(databaseId: String): FirebaseFirestore? = runCatching {
     FirebaseApp.getInstance()
-    FirebaseFirestore.getInstance(databaseId)
+    FirebaseFirestore.getInstance(databaseId.ifBlank { FALLBACK_FIRESTORE_DB_ID })
 }.getOrNull()
 
 fun configureAppCheck(context: Context, intent: Intent?) {
