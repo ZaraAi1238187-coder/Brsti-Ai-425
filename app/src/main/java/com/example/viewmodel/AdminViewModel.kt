@@ -35,15 +35,44 @@ class AdminViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private sealed interface StreamPart<out T> {
+        data class Data<T>(val value: T) : StreamPart<T>
+        data class Failure(val error: Throwable) : StreamPart<Nothing>
+    }
+
     val usersState: StateFlow<UiState<List<UserProfile>>> = combine(
-        repository.observeAllUsers().catch { emit(emptyList()) },
-        repository.observeAllDeviceSessions().catch { emit(emptyList()) }
-    ) { googleUsers, deviceSessions ->
-        // Show all registered devices + Google accounts sorted by most recent live activity!
-        val deviceProfiles = deviceSessions.map { it.toUserProfile() }
-        val combined = (deviceProfiles + googleUsers)
-            .sortedByDescending { it.lastActiveAt?.toDate()?.time ?: it.updatedAt?.toDate()?.time ?: 0L }
-        UiState.Success(combined) as UiState<List<UserProfile>>
+        repository.observeAllUsers()
+            .map<List<UserProfile>, StreamPart<List<UserProfile>>> { StreamPart.Data(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                emit(StreamPart.Failure(firestoreError ?: error))
+            },
+        repository.observeAllDeviceSessions()
+            .map<List<com.example.data.DeviceSession>, StreamPart<List<com.example.data.DeviceSession>>> { StreamPart.Data(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                emit(StreamPart.Failure(firestoreError ?: error))
+            }
+    ) { usersPart, devicesPart ->
+        val googleUsers = (usersPart as? StreamPart.Data)?.value.orEmpty()
+        val deviceSessions = (devicesPart as? StreamPart.Data)?.value.orEmpty()
+        if (usersPart is StreamPart.Failure && devicesPart is StreamPart.Failure) {
+            val root = usersPart.error
+            Log.w(ADMIN_TAG, "Both users & deviceSessions streams failed", root)
+            UiState.Error(root.message ?: "লাইভ ইউজার লিস্ট লোড করা যায়নি। অ্যাডমিন Gmail দিয়ে আবার সাইন ইন করুন।")
+        } else {
+            val deviceProfiles = deviceSessions.map { it.toUserProfile() }
+            val combined = (googleUsers + deviceProfiles)
+                .distinctBy { it.userId.ifBlank { it.id } }
+                .sortedByDescending { it.lastActiveAt?.toDate()?.time ?: it.updatedAt?.toDate()?.time ?: 0L }
+            UiState.Success(combined) as UiState<List<UserProfile>>
+        }
     }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }

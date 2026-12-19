@@ -1924,11 +1924,6 @@ private fun ZaraMainExperience(
                                     onSetReopenAdminAfterAuth(false)
                                     currentRoute = ZaraRoute.ADMIN_PANEL
                                 },
-                                onLocalAdminUnlocked = {
-                                    onSetReopenAdminAfterAuth(false)
-                                    mainViewModel.grantLocalAdminAccess()
-                                    currentRoute = ZaraRoute.ADMIN_PANEL
-                                },
                                 onSignOutAndRetry = {
                                     onSetReopenAdminAfterAuth(true)
                                     signOutUser(credentialManager, scope)

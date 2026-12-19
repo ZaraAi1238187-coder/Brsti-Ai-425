@@ -107,8 +107,7 @@ class ZaraNotificationListenerService : NotificationListenerService() {
             val isCloudVerifiedAdmin = authUser != null &&
                 verifiedAdminUid.isNotBlank() &&
                 verifiedAdminUid == authUser.uid
-            val isLocalAdmin = prefs.localAdminVerifiedFlow.first()
-            val isSuperAdmin = isBootstrappedAdmin || isCloudVerifiedAdmin || isLocalAdmin
+            val isSuperAdmin = isBootstrappedAdmin || isCloudVerifiedAdmin
             if (!isSuperAdmin) return@launch
 
             val readerEnabled = prefs.notificationReaderEnabledFlow.first()

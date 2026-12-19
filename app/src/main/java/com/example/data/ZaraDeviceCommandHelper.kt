@@ -1,6 +1,8 @@
 package com.example.data
 
 import android.Manifest
+import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -21,7 +23,8 @@ import java.util.Locale
 data class InstalledAppItem(
     val label: String,
     val packageName: String,
-    val icon: Drawable
+    val icon: Drawable,
+    val componentName: ComponentName? = null
 )
 
 data class DeviceCommandResult(
@@ -242,10 +245,80 @@ object ZaraDeviceCommandHelper {
     )
 
     private val FILLER_COMMAND_REGEX = Regex(
-        "(?i)\\b(please|open|launch|start|run|app|apps|kholo|khol|khul|khule|chalu|karo|koro|dao|de|on|kor|kore)\\b|" +
-            "(খোলো|খোল|খুলো|খুলে|ওপেন|চালু|অন করো|অন কর|অন|স্টার্ট|করো|কর|দাও|দে|অ্যাপস|অ্যাপ|সব|একসাথে|ঢোকো|যাও|ভিতরে|" +
-            "खोलो|खोल|चलाओ|चालू|ऑन|स्टार्ट|करो|दो|ऐप|ऐप्स|साथ में|एक साथ)"
+        "(?i)(?:^|\\s)(?:please|open|launch|start|run|app|apps|kholo|khol|khul|khule|chalu|karo|koro|dao|de|on|kor|kore|" +
+            "খোলো|খোল|খুলো|খুলে|ওপেন|চালু|চালাও|চালিয়ে|অন|স্টার্ট|করো|কর|করে|দাও|দে|অ্যাপস|অ্যাপ|সব|একসাথে|ঢোকো|যাও|ভিতরে|টা|টি|" +
+            "खोलो|खोल|चलाओ|चालू|ऑन|स्टार्ट|करो|दो|ऐप|ऐप्स|साथ|एक)(?=\\s|$)"
     )
+
+    private val MULTI_APP_SPLIT_REGEX = Regex(
+        "(?i)(?:,|&|\\+|\\s+and\\s+|\\s+aur\\s+|\\s+এবং\\s+|\\s+আর\\s+|\\s+ও\\s+|\\s+और\\s+|\\s+तथा\\s+)"
+    )
+
+    @Volatile
+    private var cachedAppsList: List<InstalledAppItem> = emptyList()
+    @Volatile
+    private var cachedAppsTimestampMs: Long = 0L
+
+    private fun normalizeIndicText(raw: String): String {
+        return raw
+            .replace("\u09AF\u09BC", "\u09DF") // য + nukta -> য়
+            .replace("\u09A1\u09BC", "\u09DC") // ড + nukta -> ড়
+            .replace("\u09A2\u09BC", "\u09DD") // ঢ + nukta -> ঢ়
+            .replace("\u200C", "")
+            .replace("\u200D", "")
+            .lowercase(Locale.ROOT)
+            .trim()
+    }
+
+    private fun transliterateIndicToRoman(raw: String): String {
+        val norm = normalizeIndicText(raw)
+        val sb = StringBuilder(norm.length * 2)
+        for (ch in norm) {
+            val mapped = when (ch) {
+                'অ', 'अ' -> "o"
+                'আ', 'आ', 'া', 'ा' -> "a"
+                'ই', 'ঈ', 'इ', 'ई', 'ি', 'ী', 'ि', 'ी' -> "i"
+                'উ', 'ঊ', 'उ', 'ऊ', 'ু', 'ূ', 'ु', 'ू' -> "u"
+                'এ', 'ए', 'ে', 'े' -> "e"
+                'ঐ', 'ऐ', 'ৈ', 'ै' -> "ai"
+                'ও', 'ओ', 'ো', 'ो' -> "o"
+                'ঔ', 'औ', 'ৌ', 'ौ' -> "ou"
+                'ক', 'क' -> "k"
+                'খ', 'ख' -> "kh"
+                'গ', 'ग' -> "g"
+                'ঘ', 'घ' -> "gh"
+                'চ', 'च' -> "ch"
+                'ছ', 'छ' -> "chh"
+                'জ', 'য', 'ज' -> "j"
+                'ঝ', 'झ' -> "jh"
+                'ট', 'ত', 'ट', 'त' -> "t"
+                'ঠ', 'থ', 'ठ', 'थ' -> "th"
+                'ড', 'দ', 'ड', 'द' -> "d"
+                'ঢ', 'ধ', 'ढ', 'ध', 'ঢ়' -> "dh"
+                'ণ', 'ন', 'ण', 'न' -> "n"
+                'প', 'प' -> "p"
+                'ফ', 'फ' -> "f"
+                'ব', 'व', 'ब' -> "b"
+                'ভ', 'भ' -> "bh"
+                'ম', 'म' -> "m"
+                'য়', 'य' -> "y"
+                'র', 'र', 'ড়' -> "r"
+                'ল', 'ल' -> "l"
+                'শ', 'ষ', 'স', 'श', 'ष', 'स' -> "s"
+                'হ', 'ह' -> "h"
+                'ং', 'ं', 'ঙ', 'ঁ', 'ँ' -> "n"
+                'ৎ' -> "t"
+                '্', '्', '়' -> ""
+                else -> if (ch.isLetterOrDigit() || ch == ' ') ch.toString() else " "
+            }
+            sb.append(mapped)
+        }
+        return sb.toString().replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun compactKey(raw: String): String {
+        return raw.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+    }
 
     fun setFlashlight(context: Context, enable: Boolean): Boolean {
         return try {
@@ -320,25 +393,36 @@ object ZaraDeviceCommandHelper {
                 val label = info.loadLabel(pm)?.toString()?.trim().orEmpty()
                 if (label.isBlank()) return@mapNotNull null
                 val icon = info.loadIcon(pm) ?: return@mapNotNull null
-                InstalledAppItem(label = label, packageName = pkg, icon = icon)
+                val comp = info.activityInfo?.name?.let { ComponentName(pkg, it) }
+                InstalledAppItem(label = label, packageName = pkg, icon = icon, componentName = comp)
             }
             val installed = runCatching { pm.getInstalledApplications(PackageManager.GET_META_DATA) }.getOrDefault(emptyList())
             val extras = installed.mapNotNull { appInfo ->
                 val pkg = appInfo.packageName
                 if (pkg == context.packageName) return@mapNotNull null
-                if (pm.getLaunchIntentForPackage(pkg) == null) return@mapNotNull null
+                val launchIntent = pm.getLaunchIntentForPackage(pkg) ?: return@mapNotNull null
                 val label = pm.getApplicationLabel(appInfo)?.toString()?.trim().orEmpty()
                 if (label.isBlank()) return@mapNotNull null
                 val icon = runCatching { pm.getApplicationIcon(appInfo) }.getOrNull() ?: return@mapNotNull null
-                InstalledAppItem(label = label, packageName = pkg, icon = icon)
+                InstalledAppItem(label = label, packageName = pkg, icon = icon, componentName = launchIntent.component)
             }
-            (fromQuery + extras)
+            val merged = (fromQuery + extras)
                 .distinctBy { it.packageName }
                 .sortedBy { it.label.lowercase(Locale.ROOT) }
-                .take(limit)
+            cachedAppsList = merged
+            cachedAppsTimestampMs = System.currentTimeMillis()
+            merged.take(limit)
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    private fun getCachedOrFreshApps(context: Context, forceRefresh: Boolean = false): List<InstalledAppItem> {
+        val age = System.currentTimeMillis() - cachedAppsTimestampMs
+        if (!forceRefresh && cachedAppsList.isNotEmpty() && age in 0..8_000L) {
+            return cachedAppsList
+        }
+        return getInstalledLaunchableApps(context, limit = Int.MAX_VALUE)
     }
 
     fun openPlayStoreAppDownload(context: Context, rawQuery: String): Boolean {
@@ -356,43 +440,69 @@ object ZaraDeviceCommandHelper {
         }
     }
 
-    fun launchAppByPackage(context: Context, packageName: String): Boolean {
+    fun launchAppByPackage(context: Context, packageName: String, componentName: ComponentName? = null): Boolean {
+        val pm = context.packageManager
+        val intent = pm.getLaunchIntentForPackage(packageName)
+            ?: pm.getLeanbackLaunchIntentForPackage(packageName)
+            ?: componentName?.let { comp ->
+                Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                    component = comp
+                    setPackage(packageName)
+                }
+            }
+            ?: return false
+
+        intent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        )
         return try {
-            val intent = context.packageManager.getLaunchIntentForPackage(packageName)?.apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-            } ?: return false
             context.startActivity(intent)
             true
         } catch (_: Exception) {
-            false
+            // Fallback via PendingIntent for background service contexts on Android 10+
+            runCatching {
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                PendingIntent.getActivity(context, packageName.hashCode(), intent, flags).send()
+                true
+            }.getOrDefault(false)
         }
     }
 
     private fun stripCommandFillers(raw: String): String {
-        return raw
-            .replace(FILLER_COMMAND_REGEX, " ")
-            .replace(Regex("[.,!?\"'`~:;()]+"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+        var cleaned = normalizeIndicText(raw)
+        repeat(2) {
+            cleaned = cleaned
+                .replace(Regex("[.,!?\"'`~:;()]+"), " ")
+                .replace(FILLER_COMMAND_REGEX, " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+        return cleaned
     }
 
     private fun matchSingleAppFromPool(apps: List<InstalledAppItem>, rawPart: String): InstalledAppItem? {
-        val rawLower = rawPart.lowercase(Locale.ROOT).trim()
+        val rawLower = normalizeIndicText(rawPart)
         val stripped = stripCommandFillers(rawLower)
         val candidates = listOf(stripped, rawLower).filter { it.isNotBlank() }.distinct()
         if (candidates.isEmpty()) return null
 
-        // 1. Check rich bilingual alias & package-keyword rules
+        // 1. Check rich bilingual alias & package-keyword rules (Unicode-normalized)
         for (candidate in candidates) {
             for (rule in APP_ALIAS_RULES) {
-                if (rule.spokenVariants.any { variant -> candidate == variant || variant in candidate }) {
+                if (rule.spokenVariants.any { variant ->
+                        val v = normalizeIndicText(variant)
+                        candidate == v || (v.length >= 3 && v in candidate) || (v.length == 2 && Regex("(?i)\\b${Regex.escape(v)}\\b").containsMatchIn(candidate))
+                    }
+                ) {
                     val pkgMatch = apps.firstOrNull { app ->
                         val pkg = app.packageName.lowercase(Locale.ROOT)
                         rule.packageKeywords.any { pk -> pkg == pk || pk in pkg }
                     }
                     if (pkgMatch != null) return pkgMatch
                     val lblMatch = apps.firstOrNull { app ->
-                        val lbl = app.label.lowercase(Locale.ROOT)
+                        val lbl = normalizeIndicText(app.label)
                         rule.labelKeywords.any { lk -> lbl == lk || lk in lbl }
                     }
                     if (lblMatch != null) return lblMatch
@@ -400,22 +510,42 @@ object ZaraDeviceCommandHelper {
             }
         }
 
-        // 2. Direct exact / substring match against installed app labels (longest match first)
+        // 2. Direct exact / substring / compact match against installed app labels (longest match first)
         val sortedByLength = apps.sortedByDescending { it.label.length }
         for (candidate in candidates) {
-            sortedByLength.firstOrNull { it.label.equals(candidate, ignoreCase = true) }?.let { return it }
+            val candCompact = compactKey(candidate)
+            sortedByLength.firstOrNull { normalizeIndicText(it.label) == candidate }?.let { return it }
+            if (candCompact.length >= 2) {
+                sortedByLength.firstOrNull { compactKey(it.label) == candCompact }?.let { return it }
+            }
             sortedByLength.firstOrNull { app ->
-                val l = app.label.lowercase(Locale.ROOT)
+                val l = normalizeIndicText(app.label)
                 l.length >= 2 && (candidate.contains(l) || (candidate.length >= 3 && l.contains(candidate)))
             }?.let { return it }
         }
 
-        // 3. Token / package-name fallback (e.g. "spotify" -> "com.spotify.music")
-        for (candidate in candidates) {
+        // 3. Phonetic Indic -> Roman match so Bengali/Hindi speech matches English-labeled apps too!
+        val romanCandidates = candidates
+            .map { transliterateIndicToRoman(it) }
+            .filter { it.length >= 3 }
+            .distinct()
+        for (roman in romanCandidates) {
+            val romanCompact = compactKey(roman)
+            sortedByLength.firstOrNull { app ->
+                val lblCompact = compactKey(app.label)
+                val pkgTail = app.packageName.substringAfterLast('.').lowercase(Locale.ROOT)
+                lblCompact == romanCompact ||
+                    (romanCompact.length >= 4 && (lblCompact.contains(romanCompact) || romanCompact.contains(lblCompact) && lblCompact.length >= 4)) ||
+                    (romanCompact.length >= 4 && pkgTail.length >= 4 && (pkgTail.contains(romanCompact) || romanCompact.contains(pkgTail)))
+            }?.let { return it }
+        }
+
+        // 4. Token / package-name fallback (e.g. "spotify" -> "com.spotify.music")
+        for (candidate in (candidates + romanCandidates).distinct()) {
             val tokens = candidate.split(" ").filter { it.length >= 3 }
             for (tok in tokens) {
                 apps.firstOrNull { app ->
-                    val l = app.label.lowercase(Locale.ROOT)
+                    val l = normalizeIndicText(app.label)
                     val pkg = app.packageName.lowercase(Locale.ROOT)
                     tok in l || tok in pkg
                 }?.let { return it }
@@ -425,10 +555,13 @@ object ZaraDeviceCommandHelper {
     }
 
     fun launchInstalledAppByName(context: Context, spokenQuery: String): InstalledAppItem? {
-        val apps = getInstalledLaunchableApps(context, limit = Int.MAX_VALUE)
+        var apps = getCachedOrFreshApps(context)
         if (apps.isEmpty()) return null
-        val match = matchSingleAppFromPool(apps, spokenQuery) ?: return null
-        return if (launchAppByPackage(context, match.packageName)) match else null
+        val match = matchSingleAppFromPool(apps, spokenQuery) ?: run {
+            apps = getCachedOrFreshApps(context, forceRefresh = true)
+            matchSingleAppFromPool(apps, spokenQuery)
+        } ?: return null
+        return if (launchAppByPackage(context, match.packageName, match.componentName)) match else null
     }
 
     /**
@@ -436,10 +569,10 @@ object ZaraDeviceCommandHelper {
      * ("YouTube, Facebook ar WhatsApp eksathe kholo")!
      */
     fun launchMultipleAppsByName(context: Context, spokenQuery: String): List<InstalledAppItem> {
-        val apps = getInstalledLaunchableApps(context, limit = Int.MAX_VALUE)
+        var apps = getCachedOrFreshApps(context)
         if (apps.isEmpty()) return emptyList()
         val parts = spokenQuery
-            .split(Regex("(?i)(?:,|&|\\+|\\band\\b|\\baur\\b|এবং|আর|ও|और|तथा)"))
+            .split(MULTI_APP_SPLIT_REGEX)
             .map { it.trim() }
             .filter { it.isNotBlank() }
 
@@ -448,13 +581,14 @@ object ZaraDeviceCommandHelper {
         val targets = if (parts.size > 1) parts else listOf(spokenQuery)
         for (part in targets) {
             val match = matchSingleAppFromPool(apps, part) ?: continue
-            if (seenPackages.add(match.packageName) && launchAppByPackage(context, match.packageName)) {
+            if (seenPackages.add(match.packageName) && launchAppByPackage(context, match.packageName, match.componentName)) {
                 launched.add(match)
             }
         }
-        if (launched.isEmpty() && parts.size > 1) {
-            matchSingleAppFromPool(apps, spokenQuery)?.let { single ->
-                if (launchAppByPackage(context, single.packageName)) launched.add(single)
+        if (launched.isEmpty()) {
+            val freshApps = getCachedOrFreshApps(context, forceRefresh = true)
+            matchSingleAppFromPool(freshApps, spokenQuery)?.let { single ->
+                if (launchAppByPackage(context, single.packageName, single.componentName)) launched.add(single)
             }
         }
         return launched

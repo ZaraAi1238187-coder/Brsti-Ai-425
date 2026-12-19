@@ -78,26 +78,12 @@ class ZaraMainViewModel(
                 u.isEmailVerified
         } == true
     )
-    private val _localAdminUnlocked = MutableStateFlow(false)
-    val isAdmin: StateFlow<Boolean> = combine(_firebaseAdmin, _localAdminUnlocked) { fb, local ->
-        fb || local
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.Eagerly,
-        initialValue = _firebaseAdmin.value
-    )
-
-    fun grantLocalAdminAccess() {
-        _localAdminUnlocked.value = true
-        viewModelScope.launch {
-            preferences.setLocalAdminVerified(true)
-        }
-    }
+    val isAdmin: StateFlow<Boolean> = _firebaseAdmin.asStateFlow()
 
     fun clearLocalAdminAccess() {
-        _localAdminUnlocked.value = false
         viewModelScope.launch {
             preferences.setLocalAdminVerified(false)
+            preferences.setVerifiedAdminUid("")
         }
     }
 
@@ -441,12 +427,14 @@ class ZaraMainViewModel(
             }
         }
         viewModelScope.launch {
+            preferences.setLocalAdminVerified(false)
             val user = safeFirebaseAuth()?.currentUser
             if (user != null && currentUserId != null && user.uid == currentUserId) {
                 val adminOk = repository.checkIsAdmin(user)
                 _firebaseAdmin.value = adminOk
                 preferences.setVerifiedAdminUid(if (adminOk) user.uid else "")
             } else {
+                _firebaseAdmin.value = false
                 preferences.setVerifiedAdminUid("")
             }
         }

@@ -19,8 +19,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "ZaraAiEngine"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 10_000L
+private const val FALLBACK_TIMEOUT_MS = 15_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -197,14 +197,14 @@ class ZaraAiEngine {
             throw IllegalStateException("Personal Gemini API Key required in this APK build")
         }
         val primary = getOrCreateModel(
-            modelName = "gemini-4-hydrogen",
-            level = ThinkingLevel.LOW,
+            modelName = "gemini-3.5-flash-lite",
+            level = ThinkingLevel.MINIMAL,
             languageCode = languageCode,
             girlfriendMode = girlfriendMode
         )
         val fallback = getOrCreateModel(
-            modelName = "gemini-3.5-flash-lite",
-            level = ThinkingLevel.MINIMAL,
+            modelName = "gemini-4-hydrogen",
+            level = ThinkingLevel.LOW,
             languageCode = languageCode,
             girlfriendMode = girlfriendMode
         )
@@ -337,10 +337,10 @@ class ZaraAiEngine {
 
     companion object {
         private val DEFAULT_TEXT_MODELS = listOf(
-            "gemini-3.8-flash",
-            "gemini-2.5-flash",
             "gemini-3.5-flash-lite",
             "gemini-2.5-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-2.5-flash",
             "gemini-flash-latest"
         )
         private val discoveredModelCache = mutableMapOf<String, List<String>>()
@@ -417,16 +417,16 @@ class ZaraAiEngine {
             userPrompt: String,
             systemInstruction: String = "",
             history: List<Pair<String, String>> = emptyList(),
-            connectTimeoutMs: Int = 15_000,
-            readTimeoutMs: Int = 35_000,
-            maxOutputTokens: Int = 4096
+            connectTimeoutMs: Int = 6_000,
+            readTimeoutMs: Int = 14_000,
+            maxOutputTokens: Int = 512
         ): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val cleanedKey = extractCleanGeminiApiKey(apiKey)
             require(cleanedKey.length >= 16) { "Valid Gemini API Key is required" }
             val encodedKey = java.net.URLEncoder.encode(cleanedKey, "UTF-8")
             val bucket = keyCacheBucket(cleanedKey)
 
-            fun buildPayload(includeSystemField: Boolean): ByteArray {
+            fun buildPayload(includeSystemField: Boolean, disableThinking: Boolean): ByteArray {
                 val contentsArray = org.json.JSONArray()
                 history.forEach { (role, text) ->
                     contentsArray.put(
@@ -445,12 +445,15 @@ class ZaraAiEngine {
                         .put("role", "user")
                         .put("parts", org.json.JSONArray().put(org.json.JSONObject().put("text", finalPrompt)))
                 )
+                val genCfg = org.json.JSONObject()
+                    .put("maxOutputTokens", maxOutputTokens)
+                    .put("temperature", 0.7)
+                if (disableThinking) {
+                    genCfg.put("thinkingConfig", org.json.JSONObject().put("thinkingBudget", 0))
+                }
                 val bodyJson = org.json.JSONObject()
                     .put("contents", contentsArray)
-                    .put(
-                        "generationConfig",
-                        org.json.JSONObject().put("maxOutputTokens", maxOutputTokens)
-                    )
+                    .put("generationConfig", genCfg)
                 if (includeSystemField && systemInstruction.isNotBlank()) {
                     bodyJson.put(
                         "system_instruction",
@@ -498,20 +501,30 @@ class ZaraAiEngine {
 
             var lastError: Exception? = null
             val tried = mutableSetOf<String>()
-            val primaryPayload = buildPayload(includeSystemField = systemInstruction.isNotBlank())
+            val primaryPayload = buildPayload(includeSystemField = systemInstruction.isNotBlank(), disableThinking = false)
+            val fastNoThinkPayload = buildPayload(includeSystemField = systemInstruction.isNotBlank(), disableThinking = true)
 
             suspend fun tryModels(models: List<String>): String? {
                 for (modelId in models) {
                     if (!tried.add(modelId)) continue
+                    val useNoThink = modelId.contains("2.5-flash")
                     var attempt = 0
                     while (attempt < 2) {
                         attempt++
                         val resultPair = try {
-                            var (status, responseText) = executeOnce(modelId, primaryPayload)
+                            var (status, responseText) = executeOnce(
+                                modelId,
+                                if (useNoThink) fastNoThinkPayload else primaryPayload
+                            )
+                            if (status == 400 && useNoThink && responseText.contains("thinking", ignoreCase = true)) {
+                                val retryNoThink = executeOnce(modelId, primaryPayload)
+                                status = retryNoThink.first
+                                responseText = retryNoThink.second
+                            }
                             if (status == 400 && systemInstruction.isNotBlank() &&
                                 responseText.contains("instruction", ignoreCase = true)
                             ) {
-                                val fallbackPayload = buildPayload(includeSystemField = false)
+                                val fallbackPayload = buildPayload(includeSystemField = false, disableThinking = false)
                                 val retry = executeOnce(modelId, fallbackPayload)
                                 status = retry.first
                                 responseText = retry.second
@@ -520,7 +533,7 @@ class ZaraAiEngine {
                         } catch (ioEx: Exception) {
                             lastError = ioEx
                             if (attempt < 2) {
-                                kotlinx.coroutines.delay(450L)
+                                kotlinx.coroutines.delay(250L)
                                 continue
                             }
                             break
@@ -664,7 +677,11 @@ class ZaraAiEngine {
             val partsArr = contentObj.optJSONArray("parts") ?: return ""
             val sb = StringBuilder()
             for (i in 0 until partsArr.length()) {
-                sb.append(partsArr.getJSONObject(i).optString("text", ""))
+                val part = partsArr.optJSONObject(i) ?: continue
+                // Skip internal reasoning/thought tokens so Brsti never speaks nonsense out loud!
+                if (part.optBoolean("thought", false)) continue
+                val txt = part.optString("text", "")
+                if (txt.isNotEmpty()) sb.append(txt)
             }
             return sb.toString().trim()
         }

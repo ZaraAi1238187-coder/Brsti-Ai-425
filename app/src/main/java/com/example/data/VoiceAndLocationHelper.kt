@@ -36,6 +36,21 @@ import java.util.UUID
 
 private const val VOICE_TAG = "ZaraVoice"
 
+/**
+ * Process-wide voice lock so MainActivity, Floating Overlay, Notification Listener,
+ * Call Screening, and Galaxy Launcher always use the exact same female TTS voice name.
+ */
+private object LocalVoiceSessionLock {
+    private val lockedNames = mutableMapOf<String, String>()
+
+    fun get(presetKey: String, langPrefix: String): String? =
+        synchronized(lockedNames) { lockedNames["${presetKey}_$langPrefix"] }
+
+    fun set(presetKey: String, langPrefix: String, voiceName: String) {
+        synchronized(lockedNames) { lockedNames["${presetKey}_$langPrefix"] = voiceName }
+    }
+}
+
 data class ZaraVoicePreset(
     val key: String,
     val displayName: String,
@@ -557,8 +572,8 @@ class HindiVoiceController(context: Context) {
         val rankedFemaleVoices = verifiedPool.sortedByDescending { voice ->
             val name = voice.name.lowercase(Locale.ROOT)
             var score = voice.quality
-            if (onlineNow && "network" in name) score += 700
-            if (!onlineNow && !voice.isNetworkConnectionRequired) score += 2500
+            // ALWAYS prefer installed offline female voices so the voice NEVER flips between online & offline!
+            if (!voice.isNetworkConnectionRequired && "network" !in name) score += 2600
             if (voice.quality >= Voice.QUALITY_HIGH) score += 450
             if ("-bnf" in name || "-bna" in name || "-hia" in name || "-ena" in name) score += 2600
             if ("-bfn" in name || "-bnc" in name || "-hic" in name || "-enc" in name || "-ahp" in name || "-cxx" in name) score += 2200
@@ -568,6 +583,12 @@ class HindiVoiceController(context: Context) {
             if (voice.locale?.country.equals("IN", ignoreCase = true)) score += 400
             score
         }
+
+        // Reuse the process-wide locked female voice first so every screen/service sounds identical!
+        val lockedVoiceName = LocalVoiceSessionLock.get(activePreset.key, langPrefix)
+        val lockedMatch = if (!lockedVoiceName.isNullOrBlank()) {
+            rankedFemaleVoices.firstOrNull { it.name == lockedVoiceName }
+        } else null
 
         // Cycle ONLY among positively-confirmed female voices so different presets/devices sound distinct!
         val presetSlot = when (activePreset.key) {
@@ -581,13 +602,14 @@ class HindiVoiceController(context: Context) {
             "diya" -> 2
             else -> kotlin.math.abs(activePreset.key.hashCode()) % 3
         }
-        val bestVoice = if (rankedFemaleVoices.isNotEmpty()) {
+        val bestVoice = lockedMatch ?: if (rankedFemaleVoices.isNotEmpty()) {
             val safeSize = minOf(rankedFemaleVoices.size, 3)
             rankedFemaleVoices[presetSlot % safeSize]
         } else null
         if (bestVoice != null && !isVoiceMale(bestVoice)) {
             selectedLocalVoice = bestVoice
             selectedVoiceIsConfirmedFemale = isKnownFemaleVoice(bestVoice)
+            LocalVoiceSessionLock.set(activePreset.key, langPrefix, bestVoice.name)
             try {
                 // ALWAYS set matching language BEFORE setting voice so Android never silently falls back to male default!
                 bestVoice.locale?.let { engine?.language = it }
@@ -638,13 +660,13 @@ class HindiVoiceController(context: Context) {
 
         val onlineNow = ZaraOfflineBrain.isInternetAvailable(appContext)
         speakJob = voiceScope.launch {
-            val isLocalOrCloudAdmin = runCatching {
-                appPrefs.localAdminVerifiedFlow.first() || appPrefs.verifiedAdminUidFlow.first().isNotBlank()
+            val isCloudAdmin = runCatching {
+                appPrefs.verifiedAdminUidFlow.first().isNotBlank()
             }.getOrDefault(false)
             val effectiveGeminiKey = userGeminiApiKey.ifBlank {
                 runCatching { appPrefs.userGeminiApiKeyFlow.first().trim() }.getOrDefault("")
             }.ifBlank {
-                if (isLocalOrCloudAdmin) {
+                if (isCloudAdmin) {
                     runCatching { appPrefs.adminStudioApiKeyFlow.first().trim() }.getOrDefault("")
                 } else ""
             }

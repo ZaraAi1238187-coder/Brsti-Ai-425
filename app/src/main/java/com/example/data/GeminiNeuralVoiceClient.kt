@@ -48,8 +48,26 @@ private const val GEMINI_TTS_MODEL_38_LITE = "gemini-3.8-flash-lite-tts"
 private const val GEMINI_TTS_MODEL_38 = "gemini-3.8-flash-tts"
 private const val GEMINI_REST_TTS_MODEL_25 = "gemini-2.5-flash-preview-tts"
 private const val GEMINI_REST_TTS_MODEL_25_PRO = "gemini-2.5-pro-preview-tts"
-private const val GEMINI_TTS_TIMEOUT_MS = 12_000L
+private const val GEMINI_TTS_TIMEOUT_MS = 10_000L
 private const val MAX_TTS_CACHE_FILES = 48
+
+/**
+ * Process-wide TTS cache shared across MainActivity, OverlayService, NotificationListener,
+ * CallScreening, and Launcher so every component stays locked to the SAME Gemini TTS model & voice.
+ */
+private object GeminiTtsSessionCache {
+    @Volatile
+    var cachedWorkingRestTtsModel: String? = null
+
+    @Volatile
+    var cachedWorkingAiLogicTtsModel: String? = null
+
+    @Volatile
+    var discoveredRestTtsModels: List<String>? = null
+
+    @Volatile
+    var lockedProvider: String? = null // "rest" or "ailogic"
+}
 
 /**
  * Studio-grade Expressive Neural Voice Engine powered by User's Personal Gemini API Key
@@ -68,12 +86,6 @@ class GeminiNeuralVoiceClient(context: Context) {
     private var mediaPlayer: MediaPlayer? = null
     @Volatile
     private var lipSyncJob: Job? = null
-    @Volatile
-    private var cachedWorkingRestTtsModel: String? = null
-    @Volatile
-    private var cachedWorkingAiLogicTtsModel: String? = null
-    @Volatile
-    private var discoveredRestTtsModels: List<String>? = null
     @Volatile
     var lastFailureReason: String = ""
         private set
@@ -225,6 +237,7 @@ class GeminiNeuralVoiceClient(context: Context) {
                 if (restAudio != null) {
                     rawBytes = restAudio.first
                     mime = restAudio.second
+                    GeminiTtsSessionCache.lockedProvider = "rest"
                 }
             }
 
@@ -236,7 +249,7 @@ class GeminiNeuralVoiceClient(context: Context) {
                     GEMINI_TTS_MODEL_38_LITE,
                     GEMINI_TTS_MODEL_38
                 )
-                val cachedAi = cachedWorkingAiLogicTtsModel
+                val cachedAi = GeminiTtsSessionCache.cachedWorkingAiLogicTtsModel
                 val aiLogicModels = if (cachedAi != null) {
                     (listOf(cachedAi) + baseAiLogicModels).distinct()
                 } else {
@@ -245,44 +258,51 @@ class GeminiNeuralVoiceClient(context: Context) {
 
                 for (modelId in aiLogicModels) {
                     if (rawBytes != null) break
-                    try {
-                        val model = getOrCreateTtsModel(modelId, voiceName)
-                        suspend fun requestAudioPart(inputText: String): InlineDataPart? {
-                            val response = withTimeout(GEMINI_TTS_TIMEOUT_MS) {
-                                model.generateContent(inputText)
-                            }
-                            return response.candidates
-                                .asSequence()
-                                .flatMap { it.content.parts.asSequence() }
-                                .filterIsInstance<InlineDataPart>()
-                                .firstOrNull { part ->
-                                    part.inlineData.size > 256 &&
-                                        (part.mimeType.startsWith("audio/", ignoreCase = true) || part.inlineData.size > 1024)
+                    val maxAttempts = if (modelId == cachedAi) 2 else 1
+                    for (attempt in 1..maxAttempts) {
+                        if (rawBytes != null) break
+                        try {
+                            val model = getOrCreateTtsModel(modelId, voiceName)
+                            suspend fun requestAudioPart(inputText: String): InlineDataPart? {
+                                val response = withTimeout(GEMINI_TTS_TIMEOUT_MS) {
+                                    model.generateContent(inputText)
                                 }
-                        }
+                                return response.candidates
+                                    .asSequence()
+                                    .flatMap { it.content.parts.asSequence() }
+                                    .filterIsInstance<InlineDataPart>()
+                                    .firstOrNull { part ->
+                                        part.inlineData.size > 256 &&
+                                            (part.mimeType.startsWith("audio/", ignoreCase = true) || part.inlineData.size > 1024)
+                                    }
+                            }
 
-                        val audioPart = requestAudioPart(prompt) ?: run {
-                            Log.w(GEMINI_TTS_TAG, "Prompted AI Logic TTS ($modelId) returned no audio; retrying direct text with $voiceName")
-                            requestAudioPart(text)
-                        }
-                        if (audioPart != null) {
-                            rawBytes = audioPart.inlineData
-                            mime = audioPart.mimeType.lowercase(Locale.ROOT)
-                            cachedWorkingAiLogicTtsModel = modelId
-                            lastFailureReason = ""
-                        }
-                    } catch (e: TimeoutCancellationException) {
-                        currentCoroutineContext().ensureActive()
-                        lastFailureReason = "timeout:$modelId"
-                        Log.w(GEMINI_TTS_TAG, "Firebase AI Logic TTS ($modelId) timed out after ${GEMINI_TTS_TIMEOUT_MS}ms")
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        val msg = e.message.orEmpty()
-                        lastFailureReason = "$modelId:${msg.take(90)}"
-                        Log.w(GEMINI_TTS_TAG, "Firebase AI Logic TTS ($modelId) failed: $msg")
-                        if ("403" in msg || "401" in msg || "app check" in msg.lowercase(Locale.ROOT)) {
-                            break
+                            val audioPart = requestAudioPart(prompt) ?: run {
+                                Log.w(GEMINI_TTS_TAG, "Prompted AI Logic TTS ($modelId) returned no audio; retrying direct text with $voiceName")
+                                requestAudioPart(text)
+                            }
+                            if (audioPart != null) {
+                                rawBytes = audioPart.inlineData
+                                mime = audioPart.mimeType.lowercase(Locale.ROOT)
+                                GeminiTtsSessionCache.cachedWorkingAiLogicTtsModel = modelId
+                                GeminiTtsSessionCache.lockedProvider = "ailogic"
+                                lastFailureReason = ""
+                            }
+                        } catch (e: TimeoutCancellationException) {
+                            currentCoroutineContext().ensureActive()
+                            lastFailureReason = "timeout:$modelId"
+                            Log.w(GEMINI_TTS_TAG, "Firebase AI Logic TTS ($modelId) attempt=$attempt timed out")
+                            if (attempt < maxAttempts) delay(220L)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            val msg = e.message.orEmpty()
+                            lastFailureReason = "$modelId:${msg.take(90)}"
+                            Log.w(GEMINI_TTS_TAG, "Firebase AI Logic TTS ($modelId) attempt=$attempt failed: $msg")
+                            if ("403" in msg || "401" in msg || "app check" in msg.lowercase(Locale.ROOT)) {
+                                break
+                            }
+                            if (attempt < maxAttempts) delay(250L)
                         }
                     }
                 }
@@ -330,14 +350,14 @@ class GeminiNeuralVoiceClient(context: Context) {
     }
 
     private fun discoverPersonalRestTtsModels(apiKey: String): List<String> {
-        discoveredRestTtsModels?.let { return it }
+        GeminiTtsSessionCache.discoveredRestTtsModels?.let { return it }
         return try {
             val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$encodedKey")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 5_000
-                readTimeout = 6_000
+                connectTimeout = 4_500
+                readTimeout = 5_500
             }
             val found = mutableListOf<String>()
             try {
@@ -374,7 +394,7 @@ class GeminiNeuralVoiceClient(context: Context) {
                 }
             }
             if (prioritized.isNotEmpty()) {
-                discoveredRestTtsModels = prioritized
+                GeminiTtsSessionCache.discoveredRestTtsModels = prioritized
             }
             prioritized
         } catch (e: Exception) {
@@ -474,38 +494,48 @@ class GeminiNeuralVoiceClient(context: Context) {
             GEMINI_REST_TTS_MODEL_25,
             GEMINI_REST_TTS_MODEL_25_PRO
         )
-        val cached = cachedWorkingRestTtsModel
+        val cached = GeminiTtsSessionCache.cachedWorkingRestTtsModel
         val primaryQueue = if (cached != null) (listOf(cached) + defaults).distinct() else defaults
 
         fun tryModelList(models: List<String>): Pair<ByteArray, String>? {
             for (modelId in models) {
-                try {
-                    val (statusPrompt, audioPrompt) = requestRestTtsOnce(apiKey, modelId, voiceName, promptText)
-                    if (audioPrompt != null) {
-                        cachedWorkingRestTtsModel = modelId
-                        lastFailureReason = ""
-                        return audioPrompt
-                    }
-                    if (statusPrompt == 401 || statusPrompt == 403) {
-                        lastFailureReason = "invalid_key_http_$statusPrompt"
-                        return null
-                    }
-                    // If model exists (not 404), retry plain text on THIS same model right away
-                    if (statusPrompt != 404 && plainText != promptText) {
-                        val (statusPlain, audioPlain) = requestRestTtsOnce(apiKey, modelId, voiceName, plainText)
-                        if (audioPlain != null) {
-                            cachedWorkingRestTtsModel = modelId
+                val maxAttempts = if (modelId == cached) 2 else 1
+                for (attempt in 1..maxAttempts) {
+                    try {
+                        val (statusPrompt, audioPrompt) = requestRestTtsOnce(apiKey, modelId, voiceName, promptText)
+                        if (audioPrompt != null) {
+                            GeminiTtsSessionCache.cachedWorkingRestTtsModel = modelId
                             lastFailureReason = ""
-                            return audioPlain
+                            return audioPrompt
                         }
-                        if (statusPlain == 401 || statusPlain == 403) {
-                            lastFailureReason = "invalid_key_http_$statusPlain"
+                        if (statusPrompt == 401 || statusPrompt == 403) {
+                            lastFailureReason = "invalid_key_http_$statusPrompt"
                             return null
                         }
+                        // If model exists (not 404), retry plain text on THIS same model right away
+                        if (statusPrompt != 404 && plainText != promptText) {
+                            val (statusPlain, audioPlain) = requestRestTtsOnce(apiKey, modelId, voiceName, plainText)
+                            if (audioPlain != null) {
+                                GeminiTtsSessionCache.cachedWorkingRestTtsModel = modelId
+                                lastFailureReason = ""
+                                return audioPlain
+                            }
+                            if (statusPlain == 401 || statusPlain == 403) {
+                                lastFailureReason = "invalid_key_http_$statusPlain"
+                                return null
+                            }
+                        }
+                        if (statusPrompt == 404) break
+                        if (attempt < maxAttempts && (statusPrompt == 429 || statusPrompt == 503 || statusPrompt == 504)) {
+                            Thread.sleep(280L)
+                        }
+                    } catch (e: Exception) {
+                        lastFailureReason = "rest_$modelId:${e.javaClass.simpleName}"
+                        Log.w(GEMINI_TTS_TAG, "Personal REST TTS ($modelId) attempt=$attempt error: ${e.message}")
+                        if (attempt < maxAttempts) {
+                            runCatching { Thread.sleep(250L) }
+                        }
                     }
-                } catch (e: Exception) {
-                    lastFailureReason = "rest_$modelId:${e.javaClass.simpleName}"
-                    Log.w(GEMINI_TTS_TAG, "Personal REST TTS ($modelId) error: ${e.message}")
                 }
             }
             return null

@@ -680,11 +680,11 @@ class ZaraFloatingOverlayService : Service() {
         // 2. Online Gemini AI OR Seamless On-Device Offline Brain when there is no internet!
         serviceScope.launch {
             val prefs = preferences
-            val isLocalOrCloudAdmin = runCatching {
-                prefs != null && (prefs.localAdminVerifiedFlow.first() || prefs.verifiedAdminUidFlow.first().isNotBlank())
+            val isCloudAdmin = runCatching {
+                prefs != null && prefs.verifiedAdminUidFlow.first().isNotBlank()
             }.getOrDefault(false)
             val userKey = prefs?.userGeminiApiKeyFlow?.first().orEmpty().trim().ifBlank {
-                if (isLocalOrCloudAdmin) prefs?.adminStudioApiKeyFlow?.first().orEmpty().trim() else ""
+                if (isCloudAdmin) prefs?.adminStudioApiKeyFlow?.first().orEmpty().trim() else ""
             }
             if (userKey.isNotBlank()) {
                 voiceController?.configureGeminiApiKey(userKey)

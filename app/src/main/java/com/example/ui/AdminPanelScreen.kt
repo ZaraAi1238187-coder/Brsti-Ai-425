@@ -90,6 +90,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -240,7 +241,8 @@ fun AdminPanelScreen(
                 }
             }
 
-            val hasCloudAdminAuth = remember { com.example.firebase.safeFirebaseAuth()?.currentUser != null }
+            val currentAuthUser = com.example.firebase.safeFirebaseAuth()?.currentUser
+            val hasCloudAdminAuth = currentAuthUser != null
 
             // 4 Scrollable Super Admin Tabs
             ScrollableTabRow(
@@ -502,7 +504,15 @@ private fun StatBadgeCard(
         cornerRadius = 14.dp
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-            Text(text = value, style = MaterialTheme.typography.headlineLarge, color = accent)
+            Text(
+                text = value,
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 26.sp,
+                lineHeight = 32.sp,
+                color = accent,
+                maxLines = 1
+            )
             Text(text = label, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
         }
     }

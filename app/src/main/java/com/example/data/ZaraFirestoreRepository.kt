@@ -584,23 +584,27 @@ class ZaraFirestoreRepository(
             emit(emptyList())
             return@flow
         }
-        requireUserId()
+        val uid = requireUserId()
+        val path = "deviceSessions"
         emitAll(
             firestore.collection("deviceSessions")
-                .orderBy("lastActiveAt", Query.Direction.DESCENDING)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
                         DeviceSession::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
+                    ).sortedByDescending { it.lastActiveAt?.seconds ?: it.updatedAt?.seconds ?: 0L }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
-                    emit(emptyList())
+                    val ex = firestoreError ?: (error as? Exception)
+                    if (ex != null && auth?.currentUser?.uid == uid) {
+                        handleFirestoreError(ex, OperationType.LIST, path)
+                    }
+                    throw error
                 }
         )
     }
