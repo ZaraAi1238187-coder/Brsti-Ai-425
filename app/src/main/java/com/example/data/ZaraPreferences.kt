@@ -665,10 +665,13 @@ class ZaraPreferences(context: Context) {
     }
 
     suspend fun ensureInstallSessionId(): String {
+        val currentStamp = getCurrentInstallStamp()
+        val storedStamp = runCatching { installGuardPrefs.getString("session_install_stamp", "") }.getOrNull().orEmpty()
+        val needsFreshSession = storedStamp != currentStamp
         var session = ""
         appContext.zaraDataStore.edit { prefs ->
             val current = prefs[Keys.INSTALL_SESSION_ID].orEmpty().trim()
-            if (current.isNotEmpty()) {
+            if (current.isNotEmpty() && !needsFreshSession) {
                 session = current
             } else {
                 val generated = "SES-" + java.util.UUID.randomUUID().toString()
@@ -676,6 +679,9 @@ class ZaraPreferences(context: Context) {
                 prefs[Keys.INSTALL_SESSION_ID] = generated
                 session = generated
             }
+        }
+        runCatching {
+            installGuardPrefs.edit().putString("session_install_stamp", currentStamp).apply()
         }
         return session
     }

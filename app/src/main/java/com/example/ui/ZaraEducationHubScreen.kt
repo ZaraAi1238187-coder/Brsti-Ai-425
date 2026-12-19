@@ -71,6 +71,7 @@ import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -130,7 +131,8 @@ private data class DigitalBookEntry(
     val subtitle: String,
     val languageTag: String,
     val coverColors: List<Color>,
-    val pages: List<String>
+    val pages: List<String>,
+    val category: String = "study" // "story", "poem", "english", "study"
 )
 
 private data class MathPracticeQuestion(
@@ -180,10 +182,78 @@ private val DIGITAL_LIBRARY_BOOKS = listOf(
         subtitle = "Brsti Original · Bangla Science Story",
         languageTag = "বাংলা",
         coverColors = listOf(Color(0xFF1E1B4B), Color(0xFF7C3AED)),
+        category = "story",
         pages = listOf(
             "অধ্যায় ১: ভোরের সূর্য। প্রতিদিন সকালে পূর্ব আকাশে মিষ্টি সোনালি সূর্য ওঠে। সূর্যের আলোয় গাছপালা খাবার তৈরি করে এবং পৃথিবী উজ্জ্বল হয়ে ওঠে। সূর্য আসলে আমাদের সবচেয়ে কাছের একটি বিশাল নক্ষত্র।",
             "অধ্যায় ২: রাতের চাঁদ ও তারা। সূর্য ডুবে গেলে নীল আকাশ কালো হয়ে যায় এবং হাজার হাজার তারা ঝিকমিক করে। চাঁদের নিজস্ব আলো নেই, সে সূর্যের আলো প্রতিফলিত করে আমাদের মিষ্টি জ্যোৎস্না দেয়।",
             "অধ্যায় ৩: আমাদের পৃথিবী। পৃথিবী সূর্যের চারপাশে অবিরাম ঘুরছে। একবার পুরো ঘুরে আসতে পৃথিবীর সময় লাগে ৩৬৫ দিন বা এক বছর। আমাদের এই সুন্দর নীল গ্রহকে সবসময় পরিষ্কার ও সবুজ রাখা আমাদের দায়িত্ব।"
+        )
+    ),
+    DigitalBookEntry(
+        id = "bn_kids_rabbit_stars",
+        title = "ছোট্ট খরগোশ ও তারার বাগান",
+        subtitle = "শিশুদের মিষ্টি গল্পের বই · ৪ পৃষ্ঠা",
+        languageTag = "বাংলা গল্প",
+        coverColors = listOf(Color(0xFFBE185D), Color(0xFFF472B6)),
+        category = "story",
+        pages = listOf(
+            "পৃষ্ঠা ১: তুলতুলে খরগোশ মিনু। সবুজ বনের কোণে থাকত ছোট্ট সাদা খরগোশ মিনু। তার নরম কান দুটো ছিল খুব মিষ্টি। প্রতিদিন সকালে সে ফুলের বাগানে ঘুরে বেড়াত আর পাখিদের গান শুনত।",
+            "পৃষ্ঠা ২: হারানো জোনাকি। এক সন্ধ্যায় মিনু দেখল ছোট্ট একটি জোনাকি কাঁদছে। জোনাকি বলল, সে তার মাকে খুঁজে পাচ্ছে না। মিনু মিষ্টি হেসে বলল, ভয় পেয়ো না, আমি তোমাকে বাড়ি পৌঁছে দেব।",
+            "পৃষ্ঠা ৩: তারার আলোয় পথচলা। আকাশে তখন অনেক তারা ঝিকমিক করছিল। মিনু ও জোনাকি মিলে নদীর ধার দিয়ে হেঁটে চলল। বনের ফুলেরা যেন তাদের পথ দেখিয়ে দিল।",
+            "পৃষ্ঠা ৪: সুন্দর বন্ধুত্ব। কিছুক্ষণের মধ্যেই জোনাকি তার মাকে খুঁজে পেল। জোনাকির মা মিনুকে অনেক ধন্যবাদ জানাল। সেদিন থেকে মিনু বুঝল, অন্যকে সাহায্য করলেই মনে সবচেয়ে বেশি আনন্দ আসে।"
+        )
+    ),
+    DigitalBookEntry(
+        id = "bn_kids_raindrop_fish",
+        title = "বৃষ্টির ফোঁটা ও পুকুরের মাছ",
+        subtitle = "ছোটদের রূপকথা · ৩ পৃষ্ঠা",
+        languageTag = "বাংলা গল্প",
+        coverColors = listOf(Color(0xFF0369A1), Color(0xFF38BDF8)),
+        category = "story",
+        pages = listOf(
+            "পৃষ্ঠা ১: ছোট্ট বৃষ্টির ফোঁটা। নীল মেঘের কোল থেকে টুপ করে নেমে এল ছোট্ট এক বৃষ্টির ফোঁটা। সে পড়ল একটি শান্ত সবুজ পুকুরের ওপর। পানিতে ছোট ছোট ঢেউ নেচে উঠল।",
+            "পৃষ্ঠা ২: পুঁটি মাছের হাসি। পুকুরের ভেতর থেকে বেরিয়ে এল রঙিন ছোট্ট পুঁটি মাছ। সে খুশি হয়ে বলল, বৃষ্টি বন্ধু, তুমি এসেছ বলে পুকুরটা খুব ঠান্ডা আর সুন্দর হয়ে গেছে!",
+            "পৃষ্ঠা ৩: প্রকৃতির ভালোবাসা। বৃষ্টি আর পুকুরের মাছ সারাদিন আনন্দে গল্প করল। গাছের পাতাগুলো ভিজে সবুজ হয়ে গেল। এইভাবেই প্রকৃতির সবকিছু একে অপরের বন্ধু হয়ে থাকে।"
+        )
+    ),
+    DigitalBookEntry(
+        id = "bn_kids_sweet_bird",
+        title = "মিষ্টি পাখির বন্ধুত্ব",
+        subtitle = "নৈতিক শিক্ষার গল্প · ৩ পৃষ্ঠা",
+        languageTag = "বাংলা গল্প",
+        coverColors = listOf(Color(0xFF047857), Color(0xFF34D399)),
+        category = "story",
+        pages = listOf(
+            "পৃষ্ঠা ১: টুনটুনি পাখি। আম গাছের ডালে বাসা বেঁধে থাকত ছোট্ট টুনটুনি। সে প্রতিদিন খুব ভোরে ঘুম থেকে উঠে মিষ্টি সুরে গান গাইত। বনের সবাই তাকে খুব ভালোবাসত।",
+            "পৃষ্ঠা ২: ভাগ করে খাওয়া। একদিন টুনটুনি একটি মিষ্টি পাকা জাম খুঁজে পেল। সে একা না খেয়ে তার বন্ধু কাঠবিড়ালি ও চড়ুইকে ডাকল। সবাই মিলে ভাগ করে খেয়ে খুব খুশি হলো।",
+            "পৃষ্ঠা ৩: গল্পের শিক্ষা। একা খেলে স্বাদ কম লাগে, কিন্তু বন্ধুদের সাথে ভাগ করে খেলে আনন্দ দ্বিগুণ হয়ে যায়। তাই আমরা সবাই মিলেমিশে আর ভালোবাসায় থাকব।"
+        )
+    ),
+    DigitalBookEntry(
+        id = "bn_kids_rhymes_book",
+        title = "ছোটদের মিষ্টি ছড়া ও কবিতা",
+        subtitle = "বাংলা কবিতার বই · ৪ পৃষ্ঠা",
+        languageTag = "বাংলা কবিতা",
+        coverColors = listOf(Color(0xFF6D28D9), Color(0xFFC084FC)),
+        category = "poem",
+        pages = listOf(
+            "কবিতা ১: সকাল বেলার আলো। ভোর হলো দোর খোলো, খুকুমণি ওঠো রে! পাখি ডাকে মিষ্টি সুরে, ফুল ফোটে বনে রে! সূর্য মামা হাসি মুখে, সোনা রোদ ছড়ায়। নতুন দিনে ভালো থাকো, মন ভরে পড়ায়।",
+            "কবিতা ২: চাঁদ মামা। আয় আয় চাঁদ মামা টিপ দিয়ে যা, চাঁদের কপালে চাঁদ টিপ দিয়ে যা! নীল আকাশে তারা হাসে মিটিমিটি আলো, মিষ্টি সুরে ঘুমিয়ে পড়ো স্বপ্ন দেখো ভালো।",
+            "কবিতা ৩: বৃষ্টি পড়ে টাপুর টুপুর। বৃষ্টি পড়ে টাপুর টুপুর, নাচে সবুজ পাতা। মেঘের ডাকে ময়ূর নাচে, খোলে রঙিন ছাতা! পুকুর ভরে যায়রে জলে, ব্যাঙ ডাকে ঘ্যাঙর ঘ্যাঙ। ছোট্ট খুকু হাসে খিলখিল, ভিজায় দুটি ঠ্যাঙ।",
+            "কবিতা ৪: ছোট্ট পাখি। ছোট্ট পাখি কিচিরমিচির, উড়ে যায় দূর আকাশে। ফুলের বনে গন্ধ ছড়ায়, মিষ্টি ভোরের বাতাসে। মিষ্টি কথা সবার সাথে, বলব মোরা রোজ। ভালোবাসা বিলিয়ে দিয়ে, নেব সবার খোঁজ।"
+        )
+    ),
+    DigitalBookEntry(
+        id = "bn_nature_poems",
+        title = "রঙিন প্রকৃতির কবিতা",
+        subtitle = "শিশুতোষ কবিতা সংগ্রহ · ৩ পৃষ্ঠা",
+        languageTag = "বাংলা কবিতা",
+        coverColors = listOf(Color(0xFFB45309), Color(0xFFFBBF24)),
+        category = "poem",
+        pages = listOf(
+            "কবিতা ১: প্রজাপতি। প্রজাপতি প্রজাপতি, কোথায় পেলে ভাই? এমন রঙিন পাখা! লাল নীল হলুদ রঙে, যেন স্বপ্ন আঁকা। ফুলের ওপর বসে তুমি, মধু খাও হাসি। তোমায় দেখে আমার মনে, বাজছে মিষ্টি বাঁশি।",
+            "কবিতা ২: আমাদের বাগান। আমার ছোট্ট বাগানেতে, ফুটেছে গোলাপ জবা। সবুজ পাতার ফাঁকে ফাঁকে, বাতাসে দোলে শোভা। গাছ লাগাই যত্ন করি, জল দিই রোজ সকালে। সবুজ হলে আমাদের দেশ, থাকব সবাই ভালে।",
+            "কবিতা ৩: হাসির গান। হাসো খুকু হাসো খোকা, থাকো সবার আগে। ভালোবাসার মিষ্টি সুরে, যেন পরাণ জাগে। পড়াশোনা খেলনা নিয়ে, কাটুক সুন্দর বেলা। মা বাবার আদর নিয়ে, হাসির রঙিন খেলা।"
         )
     ),
     DigitalBookEntry(
@@ -192,6 +262,7 @@ private val DIGITAL_LIBRARY_BOOKS = listOf(
         subtitle = "Brsti Original · Hindi Moral Story",
         languageTag = "हिंदी",
         coverColors = listOf(Color(0xFF831843), Color(0xFFEC4899)),
+        category = "story",
         pages = listOf(
             "अध्याय १: मीठी सुबह। हरे-भरे बगीचे में एक नन्ही चिड़िया रहती थी जिसका नाम तारा था। तारा हर सुबह जल्दी उठती और मीठे गीत गाकर सबको जगाती थी। वह बहुत मेहनती और सबकी मदद करने वाली थी।",
             "अध्याय २: सच्ची दोस्ती। एक दिन तेज बारिश में एक छोटी गिलहरी रास्ता भटक गई। तारा ने बिना डरे उसे सुरक्षित पेड़ के नीचे पहुँचाया। गिलहरी ने मुस्कुराकर तारा को धन्यवाद कहा।",
@@ -204,10 +275,78 @@ private val DIGITAL_LIBRARY_BOOKS = listOf(
         subtitle = "Brsti Original · English Reading Guide",
         languageTag = "English",
         coverColors = listOf(Color(0xFF0F766E), Color(0xFF06B6D4)),
+        category = "english",
         pages = listOf(
             "Chapter 1: The Whispering Garden. Maya loved asking questions about every leaf, butterfly, and raindrop she saw. Every morning, she carried a small notebook to draw what she discovered in her garden.",
             "Chapter 2: How Rain Is Born. She learned that warm sunlight lifts tiny water droplets into the sky to form soft clouds. When clouds grow heavy, gentle rain falls down to nourish rivers and flowers.",
             "Chapter 3: Keep Learning. Curiosity is a superpower that grows stronger every time you read a book or ask a thoughtful question. Great scientists always start by wondering why."
+        )
+    ),
+    DigitalBookEntry(
+        id = "en_abc_phonics",
+        title = "ABC Phonics & First Words",
+        subtitle = "Kids English Book · 4 Pages",
+        languageTag = "English Kids",
+        coverColors = listOf(Color(0xFF1D4ED8), Color(0xFF60A5FA)),
+        category = "english",
+        pages = listOf(
+            "Page 1: A to G. A is for Apple, red and sweet. B is for Ball, bounce on your feet! C is for Cat, soft and cute. D is for Dog, loyal and good. E is for Elephant, big and gray. F is for Fish, swims away. G is for Grapes, green and sweet.",
+            "Page 2: H to N. H is for House, safe and neat. I is for Ice Cream, cool to eat. J is for Juice, fresh and bright. K is for Kite, flying high. L is for Lion, brave and strong. M is for Moon, glowing long. N is for Nest, where baby birds sleep.",
+            "Page 3: O to T. O is for Orange, round and bright. P is for Parrot, talks so light. Q is for Queen, kind and wise. R is for Rainbow, fills the skies! S is for Sun, warm and gold. T is for Tiger, fast and bold.",
+            "Page 4: U to Z. U is for Umbrella, keeps us dry. V is for Violin, sweet melody high. W is for Whale, swims in the sea. X is for Xylophone, musical glee. Y is for Yacht, sails on the blue. Z is for Zebra, with stripes for you!"
+        )
+    ),
+    DigitalBookEntry(
+        id = "en_numbers_counting",
+        title = "1 to 20 Fun Numbers & Counting",
+        subtitle = "English Study Book · 4 Pages",
+        languageTag = "English Kids",
+        coverColors = listOf(Color(0xFF0E7490), Color(0xFF22D3EE)),
+        category = "english",
+        pages = listOf(
+            "Page 1: Numbers 1 to 5. One bright sun in the sky. Two smiling eyes that see. Three little birds singing high. Four green leaves on the tree. Five shiny fingers on my hand!",
+            "Page 2: Numbers 6 to 10. Six red apples in a bowl. Seven colors in a rainbow. Eight tiny ants in a line. Nine pretty stars that glow. Ten happy toes ready to go!",
+            "Page 3: Numbers 11 to 15. Eleven, twelve, thirteen, fourteen, fifteen! Count your toys every day. Put them neatly in their place, after you finish your happy play!",
+            "Page 4: Numbers 16 to 20. Sixteen, seventeen, eighteen, nineteen, twenty! Great job, superstar! You can count from one to twenty clearly and confidently!"
+        )
+    ),
+    DigitalBookEntry(
+        id = "en_colors_animals_fruits",
+        title = "Colors, Animals & Fruits",
+        subtitle = "Kids Vocabulary Book · 3 Pages",
+        languageTag = "English Kids",
+        coverColors = listOf(Color(0xFF9333EA), Color(0xFFF472B6)),
+        category = "english",
+        pages = listOf(
+            "Page 1: Rainbow Colors. Red is a strawberry. Orange is a sweet carrot. Yellow is a bright banana. Green is a fresh leaf. Blue is the calm sky. Purple is a bunch of grapes. Pink is a lovely lotus flower!",
+            "Page 2: Cute Animals. A cat says meow. A dog says woof. A cow gives us milk. A duck swims in the pond. A rabbit hops with fluffy ears. A butterfly dances on pretty flowers.",
+            "Page 3: Healthy Fruits. Mango is sweet and juicy. Apple keeps us healthy every day. Banana gives us happy energy. Watermelon is cool in summer. Eating fresh fruits makes us strong and smart!"
+        )
+    ),
+    DigitalBookEntry(
+        id = "en_little_star_stories",
+        title = "Little Star Moral Stories",
+        subtitle = "English Kids Story Book · 3 Pages",
+        languageTag = "English Story",
+        coverColors = listOf(Color(0xFF312E81), Color(0xFF818CF8)),
+        category = "english",
+        pages = listOf(
+            "Story 1: The Kind Little Bee. Tiny Bee shared sweet honey with a tired ant. Soon the whole garden became friends. Moral: Always be kind and helpful to everyone around you.",
+            "Story 2: The Honest Boy. Sam found a shiny pencil on the classroom floor. He gave it straight back to his teacher. Everyone smiled and praised him. Moral: Honesty is always the best habit.",
+            "Story 3: Try Again Turtle. Little Turtle walked slowly, step by step, without giving up. At last, he reached the sunny pond. Moral: Keep trying with a happy heart and you will succeed!"
+        )
+    ),
+    DigitalBookEntry(
+        id = "en_kids_rhymes",
+        title = "Sweet English Kids Rhymes",
+        subtitle = "English Poetry & Rhymes · 3 Pages",
+        languageTag = "English Poem",
+        coverColors = listOf(Color(0xFFBE123C), Color(0xFFFB7185)),
+        category = "poem",
+        pages = listOf(
+            "Rhyme 1: Twinkle Twinkle Little Star. Twinkle, twinkle, little star, how I wonder what you are! Up above the world so high, like a diamond in the sky. Twinkle, twinkle, little star, how I wonder what you are!",
+            "Rhyme 2: Rain Rain Go Away. Rain, rain, go away, come again another day. Little children want to play, rain, rain, go away! When the sunny sky shines bright, we laugh and play with pure delight.",
+            "Rhyme 3: Good Morning Sunshine. Good morning sun, good morning sky. Good morning little birds flying by! I brush my teeth and smile so wide, ready to learn with joy inside."
         )
     ),
     DigitalBookEntry(
@@ -216,6 +355,7 @@ private val DIGITAL_LIBRARY_BOOKS = listOf(
         subtitle = "Brsti Ai Study Notes · Class 1–10 Reference",
         languageTag = "Multi",
         coverColors = listOf(Color(0xFF1E3A8A), Color(0xFF3B82F6)),
+        category = "study",
         pages = listOf(
             "1. Golden Rule of Fractions: A fraction has a numerator on top and a denominator at the bottom. To add fractions with the same denominator, simply add the numerators and keep the denominator unchanged.",
             "2. Speed, Distance & Time: Distance equals Speed multiplied by Time. If a train travels at 60 km per hour for 2 hours, it covers 120 kilometers. Always check that your units match before calculating.",
@@ -701,8 +841,40 @@ private fun DigitalBooksTab(
         prefs.edit().putStringSet("bookmarks", next).apply()
     }
 
+    var selectedCategory by remember { mutableStateOf("all") }
+    var readTriggerNonce by remember { mutableIntStateOf(0) }
+
     val currentBook = openBook
     if (currentBook == null) {
+        val visibleBooks = remember(selectedCategory) {
+            if (selectedCategory == "all") DIGITAL_LIBRARY_BOOKS
+            else DIGITAL_LIBRARY_BOOKS.filter { it.category == selectedCategory }
+        }
+        val categories = remember(uiLanguage) {
+            when (uiLanguage.lowercase()) {
+                "bn" -> listOf(
+                    "all" to "সব বই",
+                    "story" to "গল্পের বই",
+                    "poem" to "কবিতার বই",
+                    "english" to "ইংরেজি বই",
+                    "study" to "পড়াশোনা"
+                )
+                "en" -> listOf(
+                    "all" to "All",
+                    "story" to "Stories",
+                    "poem" to "Poems",
+                    "english" to "English",
+                    "study" to "Study"
+                )
+                else -> listOf(
+                    "all" to "सभी",
+                    "story" to "कहानियाँ",
+                    "poem" to "कविताएँ",
+                    "english" to "English",
+                    "study" to "पढ़ाई"
+                )
+            }
+        }
         // Library Shelf View
         Column(
             modifier = Modifier
@@ -719,9 +891,9 @@ private fun DigitalBooksTab(
             ) {
                 Text(
                     text = when (uiLanguage.lowercase()) {
-                        "bn" -> "বইয়ের পাতা আঙুল দিয়ে স্লাইড করে উল্টানো যায়! Read-Aloud চালু করলে বৃষ্টি প্রতিটি লাইন পড়ে শোনাবে।"
-                        "en" -> "Swipe pages with smooth 3D page-turn! Turn on Read-Aloud for sentence-by-sentence voice reading. (Original study stories & guides.)"
-                        else -> "पेज स्वाइप करके 3D एनिमेशन में पढ़ें! Read-Aloud से बृष्टि हर लाइन पढ़कर सुनाएगी।"
+                        "bn" -> "যেকোনো বই খুলে যেকোনো পৃষ্ঠায় ক্লিক করলেই বৃষ্টি সেই পৃষ্ঠার গল্প, কবিতা বা পড়া মিষ্টি করে পড়ে শোনাবে!"
+                        "en" -> "Open any book and tap any page directly — Brsti will immediately read that exact page aloud!"
+                        else -> "कोई भी किताब खोलकर किसी भी पेज पर टैप करें — बृष्टि तुरंत वह पेज पढ़कर सुनाएगी!"
                     },
                     fontFamily = PlusJakartaSansFontFamily,
                     fontSize = 12.sp,
@@ -731,7 +903,32 @@ private fun DigitalBooksTab(
                 )
             }
 
-            DIGITAL_LIBRARY_BOOKS.forEach { book ->
+            // Category Filter Chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                categories.forEach { (key, label) ->
+                    FilterChip(
+                        selected = selectedCategory == key,
+                        onClick = { selectedCategory = key },
+                        label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("edu_book_filter_$key"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = NeonCyan,
+                            selectedLabelColor = ObsidianDeep,
+                            containerColor = Color(0xFF1A2242),
+                            labelColor = Color.White
+                        )
+                    )
+                }
+            }
+
+            visibleBooks.forEach { book ->
                 val isOffline = book.id in offlineSavedIds
                 Surface(
                     onClick = {
@@ -832,7 +1029,7 @@ private fun DigitalBooksTab(
         val isBookmarked = bookmarkKey in bookmarks
 
         // Sentence highlighting coroutine when Read-Aloud is active
-        LaunchedEffect(isReadingAloud, currentPageIdx) {
+        LaunchedEffect(isReadingAloud, currentPageIdx, readTriggerNonce) {
             if (isReadingAloud) {
                 val pageText = currentBook.pages[currentPageIdx]
                 val sentences = pageText.split(Regex("(?<=[।.!?])\\s+")).filter { it.isNotBlank() }
@@ -919,6 +1116,54 @@ private fun DigitalBooksTab(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            // Quick clickable page chips — tap ANY page number to flip AND immediately read it aloud!
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                currentBook.pages.indices.forEach { idx ->
+                    val isCurrent = idx == currentPageIdx
+                    Surface(
+                        onClick = {
+                            onStopSpeaking()
+                            isReadingAloud = true
+                            readTriggerNonce++
+                            scope.launch { pagerState.animateScrollToPage(idx) }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isCurrent) EmeraldPulse else Color(0xFF1A2242),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isCurrent) EmeraldPulse else NeonCyan.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("edu_page_chip_$idx")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = null,
+                                tint = if (isCurrent) ObsidianDeep else NeonCyan,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (uiLanguage.equals("bn", true)) "পৃষ্ঠা ${idx + 1}" else "Page ${idx + 1}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isCurrent) ObsidianDeep else Color.White
+                            )
+                        }
+                    }
+                }
+            }
+
             // 3D Page-Turn Swipeable HorizontalPager
             HorizontalPager(
                 state = pagerState,
@@ -933,12 +1178,26 @@ private fun DigitalBooksTab(
                 }
 
                 Surface(
+                    onClick = {
+                        // Tap directly on ANY page to read that exact page aloud immediately!
+                        onStopSpeaking()
+                        if (isReadingAloud && pagerState.currentPage == page) {
+                            isReadingAloud = false
+                        } else {
+                            isReadingAloud = true
+                            readTriggerNonce++
+                            if (pagerState.currentPage != page) {
+                                scope.launch { pagerState.animateScrollToPage(page) }
+                            }
+                        }
+                    },
                     shape = RoundedCornerShape(22.dp),
                     color = Color(0xFFFFFBF2), // Warm cream paper page!
                     border = BorderStroke(1.5.dp, Color(0xFFE2D4B7)),
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 4.dp)
+                        .testTag("edu_book_page_card_$page")
                         .graphicsLayer {
                             cameraDistance = 14f * density
                             rotationY = (pageOffset * -28f).coerceIn(-40f, 40f)
@@ -994,7 +1253,11 @@ private fun DigitalBooksTab(
                         }
 
                         Text(
-                            text = "← Swipe or tap arrows to flip page →",
+                            text = when (uiLanguage.lowercase()) {
+                                "bn" -> "পৃষ্ঠায় ট্যাপ করলেই পড়ে শোনাবে · ← স্লাইড করে পাতা উল্টাও →"
+                                "en" -> "Tap page to read aloud · ← Swipe to flip page →"
+                                else -> "पेज पर टैप करें सुनने के लिए · ← स्वाइप करके पेज बदलें →"
+                            },
                             fontFamily = PlusJakartaSansFontFamily,
                             fontSize = 11.sp,
                             color = Color(0xFF64748B),

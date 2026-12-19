@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.provider.CallLog
 import android.provider.ContactsContract
+import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.example.service.ZaraDeviceAdminReceiver
@@ -781,8 +782,10 @@ object ZaraDeviceCommandHelper {
         // 5. Scroll Up / Down & Swipe Left / Right across ANY open app
         val wantsScrollDown = listOf(
             "scroll down", "niche scroll", "niche karo", "नीचे स्क्रॉल", "नीचे करो", "नीचे जाओ",
-            "স্ক্রল ডাউন", "নিচে স্ক্রল", "নিচে নামাও", "নিচে যাও", "নিচের দিকে যাও", "নিচের দিকে",
-            "আরেকটু নিচে", "আরও নিচে", "পরের রিল", "স্ক্রল করো", "scroll koro", "scroll down karo",
+            "স্ক্রল ডাউন", "স্কল ডাউন", "স্কয়ার ডাউন", "মিসকল ডাউন", "ইসকল ডাউন", "ইককল ডাউন",
+            "নিচে স্ক্রল", "নিচে স্কল", "নিচে নামাও", "নিচে যাও", "নিচের দিকে যাও", "নিচের দিকে",
+            "নিচের দিকে টানো", "নিচে টানো", "নেচার দিকে", "আরেকটু নিচে", "আরও নিচে",
+            "পরের রিল", "স্ক্রল করো", "স্কল করো", "scroll koro", "scroll down karo",
             "next reel", "next video", "अगला वीडियो", "পরের ভিডিও"
         ).any { it in text }
         if (wantsScrollDown) {
@@ -806,7 +809,8 @@ object ZaraDeviceCommandHelper {
 
         val wantsScrollUp = listOf(
             "scroll up", "upar scroll", "upar karo", "ऊपर स्क्रॉल", "ऊपर करो", "ऊपर जाओ",
-            "স্ক্রল আপ", "উপরে স্ক্রল", "উপরে ওঠাও", "উপরে তোলো", "উপরে যাও", "আরেকটু উপরে",
+            "স্ক্রল আপ", "স্কল আপ", "ইসকল আপ", "ইককল আপ", "মিসকল আপ",
+            "উপরে স্ক্রল", "উপরে স্কল", "উপরে ওঠাও", "উপরে তোলো", "উপরে যাও", "উপরের দিকে টানো", "উপরে টানো", "আরেকটু উপরে",
             "আগের রিল", "আগের ভিডিও", "previous reel", "previous video"
         ).any { it in text }
         if (wantsScrollUp) {
@@ -1281,18 +1285,44 @@ object ZaraDeviceCommandHelper {
             "youtube pe ", "youtube par ", "youtube mein ", "youtube me ", "on youtube ",
             "ইউটিউবে ", "ইউটিউব এ ", "यूट्यूब पर ", "यूट्यूब में ", "play on youtube "
         ).firstOrNull { it in text }
-        if (wantsYoutubeSearch != null) {
-            val query = rawText.substringAfter(wantsYoutubeSearch, "")
-                .replace(Regex("(?i)(chalao|search karo|play karo|बजाओ|चलाओ|সার্চ করো|সার্চ কর|চালাও|খোলো|দেখাও)"), "")
+        val wantsDirectSongPlay = listOf(
+            "গান চালাও", "গান বাজাও", "গানটা চালাও", "গানটা বাজাও", "গান শোনাও",
+            "play song", "play music", "gaan chalao", "gana chalao", "gana bajao",
+            "गाना चलाओ", "गाना बजाओ", "सॉन्ग चलाओ"
+        ).any { it in text }
+        if (wantsYoutubeSearch != null || wantsDirectSongPlay) {
+            val rawQuery = if (wantsYoutubeSearch != null) {
+                rawText.substringAfter(wantsYoutubeSearch, "")
+            } else {
+                rawText
+            }
+            val cleanedQuery = rawQuery
+                .replace(Regex("(?i)(chalao|bajao|search karo|play karo|play song|play music|on youtube|youtube pe|youtube par|youtube|গানটা চালাও|গানটা বাজাও|গান চালাও|গান বাজাও|গান শোনাও|ইউটিউবে|ইউটিউব এ|ইউটিউব|সার্চ করো|সার্চ কর|চালাও|বাজাও|শোনাও|খোলো|দেখাও|একটা|কোনো|गाना चलाओ|गाना बजाओ|सॉन्ग चलाओ|यूट्यूब पर|यूट्यूब में|यूट्यूब|बजाओ|चलाओ)"), " ")
+                .replace(Regex("\\s+"), " ")
                 .trim()
-                .ifBlank { rawText.replace(Regex("(?i)youtube|ইউটিউব|यूट्यूब"), "").trim() }
-            if (query.isNotBlank()) {
-                val ytUrl = "https://www.youtube.com/results?search_query=${Uri.encode(query)}"
-                if (openExternalUrl(context, ytUrl)) {
+                .ifBlank { if (wantsDirectSongPlay) "Bengali hit songs" else "" }
+            if (cleanedQuery.isNotBlank()) {
+                val playedDirectly = try {
+                    val mediaIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                        setPackage("com.google.android.youtube")
+                        putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                        putExtra(android.app.SearchManager.QUERY, cleanedQuery)
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                    context.startActivity(mediaIntent)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                val opened = playedDirectly || openExternalUrl(
+                    context,
+                    "https://www.youtube.com/results?search_query=${Uri.encode(cleanedQuery)}"
+                )
+                if (opened) {
                     val reply = when (lang) {
-                        "bn" -> "${babe}ইউটিউবে '$query' সার্চ করে খুলে দিয়েছি!"
-                        "en" -> "${babe}Searching YouTube for $query now!"
-                        else -> "${babe}यूट्यूब पर '$query' सर्च करके खोल दिया है!"
+                        "bn" -> if (playedDirectly) "${babe}ইউটিউবে '$cleanedQuery' চালিয়ে দিয়েছি!" else "${babe}ইউটিউবে '$cleanedQuery' সার্চ করে খুলে দিয়েছি!"
+                        "en" -> if (playedDirectly) "${babe}Playing '$cleanedQuery' on YouTube now!" else "${babe}Searching YouTube for '$cleanedQuery'!"
+                        else -> if (playedDirectly) "${babe}यूट्यूब पर '$cleanedQuery' चला दिया है!" else "${babe}यूट्यूब पर '$cleanedQuery' सर्च करके खोल दिया है!"
                     }
                     return DeviceCommandResult(handled = true, replyText = reply, launchedAppName = "YouTube")
                 }

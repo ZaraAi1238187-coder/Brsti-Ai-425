@@ -508,6 +508,8 @@ class ZaraFirestoreRepository(
             } else {
                 val isBanned = snap.getBoolean("banned") == true
                 if (!isBanned) {
+                    val existingSession = snap.getString("installSessionId").orEmpty().trim()
+                    val isFreshReinstall = existingSession.isNotBlank() && existingSession != safeSession
                     val existingLoc = snap.getString("locationText").orEmpty()
                     val resolvedLoc = if (
                         safeLoc.isNotBlank() &&
@@ -520,18 +522,23 @@ class ZaraFirestoreRepository(
                     } else {
                         safeLoc
                     }
-                    docRef.update(
-                        mapOf(
-                            "installSessionId" to safeSession,
-                            "displayName" to safeName,
-                            "phoneModel" to safePhone,
-                            "locationText" to resolvedLoc,
-                            "selectedVoice" to safeVoice,
-                            "hasGeminiKey" to hasGeminiKey,
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                            "lastActiveAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
+                    val updates = mutableMapOf<String, Any>(
+                        "installSessionId" to safeSession,
+                        "displayName" to safeName,
+                        "phoneModel" to safePhone,
+                        "locationText" to resolvedLoc,
+                        "selectedVoice" to safeVoice,
+                        "hasGeminiKey" to hasGeminiKey,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                        "lastActiveAt" to FieldValue.serverTimestamp()
+                    )
+                    if (isFreshReinstall) {
+                        // Treat uninstall+reinstall as a fresh account in Admin Panel (no stale ghost duplicate)
+                        updates["premiumActive"] = false
+                        updates["premiumExpiresAtMillis"] = 0L
+                        updates["createdAt"] = FieldValue.serverTimestamp()
+                    }
+                    docRef.update(updates).await()
                 }
             }
             Result.success(Unit)

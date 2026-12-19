@@ -60,13 +60,21 @@ private object GeminiTtsSessionCache {
     var cachedWorkingRestTtsModel: String? = null
 
     @Volatile
+    var cachedRestModelKeyFingerprint: String? = null
+
+    @Volatile
     var cachedWorkingAiLogicTtsModel: String? = null
 
     @Volatile
     var discoveredRestTtsModels: List<String>? = null
 
     @Volatile
+    var discoveredRestKeyFingerprint: String? = null
+
+    @Volatile
     var lockedProvider: String? = null // "rest" or "ailogic"
+
+    fun keyFingerprint(apiKey: String): String = apiKey.trim().takeLast(8)
 }
 
 /**
@@ -145,24 +153,24 @@ class GeminiNeuralVoiceClient(context: Context) {
     ): String {
         val directive = when (languageCode.lowercase(Locale.ROOT)) {
             "bn" -> if (girlfriendMode) {
-                "Say warmly, softly, and affectionately in a sweet young Bengali girl's voice"
+                "Read aloud in a super sweet, soft, tender, cute young Bengali girl's voice with clear natural Bengali pronunciation, warm smile, gentle emotion, and zero robotic tone"
             } else {
-                "Say cheerfully, warmly, and naturally in a sweet young Bengali girl's voice"
+                "Read aloud in a super sweet, cheerful, cute, soft young Bengali girl's voice with crystal-clear natural Bengali pronunciation and friendly warmth, zero robotic tone"
             }
             "en" -> if (girlfriendMode) {
-                "Say warmly, softly, and affectionately in a sweet young female voice"
+                "Read aloud in a super sweet, soft, affectionate cute young girl's voice with warm natural expression and clear pronunciation"
             } else {
-                "Say cheerfully, warmly, and naturally in a sweet young female voice"
+                "Read aloud in a super sweet, cheerful, cute, friendly young girl's voice with clear natural pronunciation"
             }
             "hinglish" -> if (girlfriendMode) {
-                "Say warmly, softly, and affectionately in a sweet young Indian girl's voice"
+                "Read aloud in a super sweet, soft, affectionate cute young Indian girl's voice with warm natural flow"
             } else {
-                "Say cheerfully, warmly, and naturally in a sweet young Indian girl's voice"
+                "Read aloud in a super sweet, cheerful, cute young Indian girl's voice with warm clear pronunciation"
             }
             else -> if (girlfriendMode) {
-                "Say warmly, softly, and affectionately in a sweet young Hindi girl's voice"
+                "Read aloud in a super sweet, soft, tender cute young Hindi girl's voice with clear natural Hindi pronunciation"
             } else {
-                "Say cheerfully, warmly, and naturally in a sweet young Hindi girl's voice"
+                "Read aloud in a super sweet, cheerful, cute young Hindi girl's voice with clear natural Hindi pronunciation"
             }
         }
         return "$directive: $text"
@@ -363,7 +371,10 @@ class GeminiNeuralVoiceClient(context: Context) {
     }
 
     private fun discoverPersonalRestTtsModels(apiKey: String): List<String> {
-        GeminiTtsSessionCache.discoveredRestTtsModels?.let { return it }
+        val fp = GeminiTtsSessionCache.keyFingerprint(apiKey)
+        if (GeminiTtsSessionCache.discoveredRestKeyFingerprint == fp) {
+            GeminiTtsSessionCache.discoveredRestTtsModels?.let { return it }
+        }
         return try {
             val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$encodedKey")
@@ -407,6 +418,7 @@ class GeminiNeuralVoiceClient(context: Context) {
                 }
             }
             if (prioritized.isNotEmpty()) {
+                GeminiTtsSessionCache.discoveredRestKeyFingerprint = fp
                 GeminiTtsSessionCache.discoveredRestTtsModels = prioritized
             }
             prioritized
@@ -464,8 +476,14 @@ class GeminiNeuralVoiceClient(context: Context) {
             if (status !in 200..299) {
                 val errSnippet = runCatching {
                     conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                }.getOrNull().orEmpty().take(180)
-                lastFailureReason = "rest_$modelId:http_$status"
+                }.getOrNull().orEmpty().take(220)
+                val isKeyInvalid = errSnippet.contains("API_KEY_INVALID", ignoreCase = true) ||
+                    errSnippet.contains("api key not valid", ignoreCase = true)
+                lastFailureReason = if (isKeyInvalid) {
+                    "invalid_key_http_$status"
+                } else {
+                    "rest_$modelId:http_$status"
+                }
                 Log.w(GEMINI_TTS_TAG, "Personal REST TTS ($modelId) HTTP $status: $errSnippet")
                 return status to null
             }
@@ -507,7 +525,16 @@ class GeminiNeuralVoiceClient(context: Context) {
             GEMINI_REST_TTS_MODEL_25,
             GEMINI_REST_TTS_MODEL_25_PRO
         )
-        val cached = GeminiTtsSessionCache.cachedWorkingRestTtsModel
+        val fp = GeminiTtsSessionCache.keyFingerprint(apiKey)
+        val cached = if (GeminiTtsSessionCache.cachedRestModelKeyFingerprint == fp) {
+            GeminiTtsSessionCache.cachedWorkingRestTtsModel
+        } else {
+            GeminiTtsSessionCache.cachedWorkingRestTtsModel = null
+            GeminiTtsSessionCache.discoveredRestTtsModels = null
+            GeminiTtsSessionCache.cachedRestModelKeyFingerprint = fp
+            GeminiTtsSessionCache.discoveredRestKeyFingerprint = null
+            null
+        }
         val primaryQueue = if (cached != null) (listOf(cached) + defaults).distinct() else defaults
 
         fun tryModelList(models: List<String>): Pair<ByteArray, String>? {
@@ -518,23 +545,29 @@ class GeminiNeuralVoiceClient(context: Context) {
                         val (statusPrompt, audioPrompt) = requestRestTtsOnce(apiKey, modelId, voiceName, promptText)
                         if (audioPrompt != null) {
                             GeminiTtsSessionCache.cachedWorkingRestTtsModel = modelId
+                            GeminiTtsSessionCache.cachedRestModelKeyFingerprint = fp
                             lastFailureReason = ""
                             return audioPrompt
                         }
-                        if (statusPrompt == 401 || statusPrompt == 403) {
-                            lastFailureReason = "invalid_key_http_$statusPrompt"
+                        if (statusPrompt == 401 || statusPrompt == 403 || lastFailureReason.startsWith("invalid_key_")) {
+                            if (!lastFailureReason.startsWith("invalid_key_")) {
+                                lastFailureReason = "invalid_key_http_$statusPrompt"
+                            }
                             return null
                         }
-                        // If model exists (not 404), retry plain text on THIS same model right away
+                        // If model exists and isn't rejecting the request as invalid model (404), retry plain text
                         if (statusPrompt != 404 && plainText != promptText) {
                             val (statusPlain, audioPlain) = requestRestTtsOnce(apiKey, modelId, voiceName, plainText)
                             if (audioPlain != null) {
                                 GeminiTtsSessionCache.cachedWorkingRestTtsModel = modelId
+                                GeminiTtsSessionCache.cachedRestModelKeyFingerprint = fp
                                 lastFailureReason = ""
                                 return audioPlain
                             }
-                            if (statusPlain == 401 || statusPlain == 403) {
-                                lastFailureReason = "invalid_key_http_$statusPlain"
+                            if (statusPlain == 401 || statusPlain == 403 || lastFailureReason.startsWith("invalid_key_")) {
+                                if (!lastFailureReason.startsWith("invalid_key_")) {
+                                    lastFailureReason = "invalid_key_http_$statusPlain"
+                                }
                                 return null
                             }
                         }

@@ -77,6 +77,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -713,27 +714,40 @@ private fun AdminUserCard(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                val durations = listOf(
-                    "7d" to 7,
-                    "30d" to 30,
-                    "3d" to 3,
-                    "10d" to 10,
-                    "60d" to 60,
-                    "Lifetime" to 0
-                )
+                val isBn = ui.adminGiftProLabel.contains("গিফট") || ui.adminGiftProLabel.contains("প্রিমিয়াম")
+                val durations = if (isBn) {
+                    listOf(
+                        "৩ দিন" to 3,
+                        "৭ দিন" to 7,
+                        "১০ দিন" to 10,
+                        "৩০ দিন" to 30,
+                        "৬০ দিন" to 60,
+                        "লাইফটাইম" to 0
+                    )
+                } else {
+                    listOf(
+                        "3d" to 3,
+                        "7d" to 7,
+                        "10d" to 10,
+                        "30d" to 30,
+                        "60d" to 60,
+                        "Lifetime" to 0
+                    )
+                }
                 durations.forEach { (label, days) ->
                     Surface(
                         onClick = { onGiftPremium(true, days) },
                         shape = RoundedCornerShape(10.dp),
                         color = SolarAmber.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.6f))
+                        border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.6f)),
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Text(
                             text = label,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = SolarAmber,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                         )
                     }
                 }
@@ -742,14 +756,15 @@ private fun AdminUserCard(
                         onClick = { onGiftPremium(false, 0) },
                         shape = RoundedCornerShape(10.dp),
                         color = CrimsonAlert.copy(alpha = 0.18f),
-                        border = BorderStroke(1.dp, CrimsonAlert)
+                        border = BorderStroke(1.dp, CrimsonAlert),
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Text(
                             text = ui.adminRevokePro,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = CrimsonAlert,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                         )
                     }
                 }

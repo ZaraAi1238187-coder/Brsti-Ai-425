@@ -4,16 +4,28 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaPlayer
 import android.util.Log
 import com.example.BuildConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 private const val EL_TAG = "ElevenLabsVoice"
@@ -45,6 +57,14 @@ class ElevenLabsVoiceClient(context: Context) {
 
     @Volatile
     private var activeTrack: AudioTrack? = null
+
+    @Volatile
+    private var activeMediaPlayer: MediaPlayer? = null
+
+    @Volatile
+    private var mp3LipSyncJob: Job? = null
+
+    private val lipSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile
     private var stopRequested: Boolean = false
@@ -243,12 +263,22 @@ class ElevenLabsVoiceClient(context: Context) {
         lastFailureReason = ""
 
         return withContext(Dispatchers.IO) {
-            val voiceId = resolveStrictFemaleVoiceId(apiKey)
-            if (voiceId.isNullOrBlank()) {
+            val primaryVoiceId = resolveStrictFemaleVoiceId(apiKey)
+            if (primaryVoiceId.isNullOrBlank()) {
                 lastFailureReason = "No female voice ID resolved"
                 Log.e(EL_TAG, lastFailureReason)
                 return@withContext false
             }
+
+            // Build candidate voice list: primary selected voice + first verified account female fallback
+            val candidateVoices = buildList {
+                add(primaryVoiceId)
+                cachedFemaleCatalog.firstOrNull { it.voiceId != primaryVoiceId }?.voiceId?.let { add(it) }
+                val defaultSafe = VERIFIED_FEMALE_FALLBACK_IDS["aria"] ?: "9BWtsMINqrJLrRacOk9x"
+                if (defaultSafe != primaryVoiceId) add(defaultSafe)
+                val secondSafe = "EXAVITQu4vr4xnSDxMaL"
+                if (secondSafe != primaryVoiceId && secondSafe !in this) add(secondSafe)
+            }.distinct()
 
             // Fast Bengali-supporting streaming model first, then safe fallbacks
             val modelsToTry = listOf(
@@ -256,155 +286,376 @@ class ElevenLabsVoiceClient(context: Context) {
                 "eleven_turbo_v2_5",
                 "eleven_multilingual_v2"
             )
-            val streamUrl = URL(
-                "https://api.elevenlabs.io/v1/text-to-speech/$voiceId/stream?output_format=pcm_24000&optimize_streaming_latency=3"
-            )
 
-            var playedAnyAudio = false
-            var startedNotified = false
-            var track: AudioTrack? = null
+            var forceMp3Only = false
+            for ((voiceIdx, voiceId) in candidateVoices.withIndex()) {
+                if (stopRequested) return@withContext false
+                if (voiceIdx > 0) {
+                    Log.w(EL_TAG, "Retrying ElevenLabs with fallback female voice=$voiceId")
+                }
 
-            try {
-                for (modelId in modelsToTry) {
-                    if (stopRequested) return@withContext playedAnyAudio
-                    val conn = (streamUrl.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = 6_000
-                        readTimeout = 18_000
-                        doOutput = true
-                        setRequestProperty("xi-api-key", apiKey)
-                        setRequestProperty("Content-Type", "application/json")
-                        setRequestProperty("Accept", "application/octet-stream")
-                    }
-
-                    val payload = JSONObject().apply {
-                        put("text", text)
-                        put("model_id", modelId)
-                        put(
-                            "voice_settings",
-                            JSONObject().apply {
-                                put("stability", 0.45)
-                                put("similarity_boost", 0.85)
-                                put("style", 0.35)
-                                put("speed", 0.96)
-                                put("use_speaker_boost", true)
-                            }
-                        )
-                    }
-
-                    try {
-                        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-                        val code = conn.responseCode
-                        if (code !in 200..299) {
-                            val errBody = runCatching {
-                                conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                            }.getOrNull().orEmpty().take(240)
-                            lastFailureReason = "ElevenLabs HTTP $code ($modelId): $errBody"
-                            Log.e(EL_TAG, lastFailureReason)
-                            // Quota / Auth / Forbidden: stop immediately so we fall back cleanly to Gemini
-                            if (code == 401 || code == 402 || code == 403 || code == 429) {
-                                return@withContext false
-                            }
-                            continue
+                // Path A: Ultra-low-latency PCM 24kHz AudioTrack streaming
+                if (!forceMp3Only) {
+                    val pcmResult = streamPcmAudio(apiKey, voiceId, text, modelsToTry, onStarted, onFinished)
+                    when (pcmResult) {
+                        StreamOutcome.SUCCESS -> return@withContext true
+                        StreamOutcome.AUTH_OR_QUOTA_ERROR -> return@withContext false
+                        StreamOutcome.VOICE_NOT_FOUND -> continue
+                        StreamOutcome.FORMAT_NOT_ALLOWED -> {
+                            forceMp3Only = true
+                            Log.w(EL_TAG, "PCM 24kHz blocked on this ElevenLabs tier; switching to mp3_44100_128 fallback")
                         }
-
-                        val minBuf = AudioTrack.getMinBufferSize(
-                            STREAM_SAMPLE_RATE,
-                            AudioFormat.CHANNEL_OUT_MONO,
-                            AudioFormat.ENCODING_PCM_16BIT
-                        ).coerceAtLeast(4096)
-
-                        val audioTrack = AudioTrack.Builder()
-                            .setAudioAttributes(
-                                AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                    .build()
-                            )
-                            .setAudioFormat(
-                                AudioFormat.Builder()
-                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                    .setSampleRate(STREAM_SAMPLE_RATE)
-                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                                    .build()
-                            )
-                            .setBufferSizeInBytes(minBuf * 2)
-                            .setTransferMode(AudioTrack.MODE_STREAM)
-                            .build()
-
-                        if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
-                            audioTrack.release()
-                            lastFailureReason = "AudioTrack init failed"
-                            Log.e(EL_TAG, lastFailureReason)
-                            return@withContext false
-                        }
-
-                        track = audioTrack
-                        activeTrack = audioTrack
-
-                        val buffer = ByteArray(4096)
-                        var carryByte: Byte? = null
-                        conn.inputStream.use { input ->
-                            while (!stopRequested) {
-                                val read = input.read(buffer)
-                                if (read <= 0) break
-
-                                // Ensure even 16-bit PCM byte alignment across HTTP chunk boundaries
-                                val chunk: ByteArray
-                                if (carryByte != null) {
-                                    val combined = ByteArray(read + 1)
-                                    combined[0] = carryByte!!
-                                    System.arraycopy(buffer, 0, combined, 1, read)
-                                    chunk = combined
-                                    carryByte = null
-                                } else {
-                                    chunk = buffer.copyOf(read)
-                                }
-
-                                val usableLen = if (chunk.size % 2 == 1) {
-                                    carryByte = chunk.last()
-                                    chunk.size - 1
-                                } else {
-                                    chunk.size
-                                }
-                                if (usableLen <= 0) continue
-
-                                if (!startedNotified) {
-                                    startedNotified = true
-                                    audioTrack.play()
-                                    withContext(Dispatchers.Main) { onStarted() }
-                                }
-                                playedAnyAudio = true
-                                updateLipSyncFromPcm(chunk, usableLen)
-                                audioTrack.write(chunk, 0, usableLen)
-                            }
-                        }
-
-                        if (playedAnyAudio) {
-                            Log.d(EL_TAG, "Streamed ElevenLabs voice=$voiceId model=$modelId")
-                            break
-                        }
-                    } finally {
-                        conn.disconnect()
+                        StreamOutcome.RETRY_MP3 -> { /* try MP3 below */ }
                     }
                 }
-                playedAnyAudio
+
+                // Path B: Universal MP3 fallback (works on ALL ElevenLabs Free & Paid tiers!)
+                val mp3Result = streamMp3Audio(apiKey, voiceId, text, modelsToTry, onStarted, onFinished)
+                when (mp3Result) {
+                    StreamOutcome.SUCCESS -> return@withContext true
+                    StreamOutcome.AUTH_OR_QUOTA_ERROR -> return@withContext false
+                    StreamOutcome.VOICE_NOT_FOUND -> continue
+                    StreamOutcome.FORMAT_NOT_ALLOWED, StreamOutcome.RETRY_MP3 -> continue
+                }
+            }
+            false
+        }
+    }
+
+    private enum class StreamOutcome {
+        SUCCESS,
+        AUTH_OR_QUOTA_ERROR,
+        VOICE_NOT_FOUND,
+        FORMAT_NOT_ALLOWED,
+        RETRY_MP3
+    }
+
+    private suspend fun streamPcmAudio(
+        apiKey: String,
+        voiceId: String,
+        text: String,
+        modelsToTry: List<String>,
+        onStarted: () -> Unit,
+        onFinished: () -> Unit
+    ): StreamOutcome {
+        val streamUrl = URL(
+            "https://api.elevenlabs.io/v1/text-to-speech/$voiceId/stream?output_format=pcm_24000&optimize_streaming_latency=3"
+        )
+        var playedAnyAudio = false
+        var startedNotified = false
+        var track: AudioTrack? = null
+
+        try {
+            for (modelId in modelsToTry) {
+                if (stopRequested) return if (playedAnyAudio) StreamOutcome.SUCCESS else StreamOutcome.RETRY_MP3
+                val conn = (streamUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 6_000
+                    readTimeout = 18_000
+                    doOutput = true
+                    setRequestProperty("xi-api-key", apiKey)
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Accept", "application/octet-stream")
+                }
+
+                val payload = buildTtsPayload(text, modelId)
+
+                try {
+                    conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        val errBody = runCatching {
+                            conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        }.getOrNull().orEmpty().take(260)
+                        lastFailureReason = "ElevenLabs PCM HTTP $code ($modelId): $errBody"
+                        Log.e(EL_TAG, lastFailureReason)
+                        val lowerErr = errBody.lowercase(Locale.ROOT)
+                        if (code == 404 || "voice_not_found" in lowerErr || "does not exist" in lowerErr) {
+                            return StreamOutcome.VOICE_NOT_FOUND
+                        }
+                        if ("output_format" in lowerErr || "tier" in lowerErr || "subscription" in lowerErr || code == 422) {
+                            return StreamOutcome.FORMAT_NOT_ALLOWED
+                        }
+                        if (code == 403 && ("pcm" in lowerErr || "format" in lowerErr || "plan" in lowerErr || "starter" in lowerErr)) {
+                            return StreamOutcome.FORMAT_NOT_ALLOWED
+                        }
+                        if (code == 401 || code == 402 || code == 429) {
+                            return StreamOutcome.AUTH_OR_QUOTA_ERROR
+                        }
+                        if (code == 403) {
+                            // Try MP3 once just in case 403 was for pcm_24000 rather than auth
+                            return StreamOutcome.FORMAT_NOT_ALLOWED
+                        }
+                        continue
+                    }
+
+                    val minBuf = AudioTrack.getMinBufferSize(
+                        STREAM_SAMPLE_RATE,
+                        AudioFormat.CHANNEL_OUT_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT
+                    ).coerceAtLeast(4096)
+
+                    val audioTrack = AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(STREAM_SAMPLE_RATE)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(minBuf * 2)
+                        .setTransferMode(AudioTrack.MODE_STREAM)
+                        .build()
+
+                    if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
+                        audioTrack.release()
+                        lastFailureReason = "AudioTrack init failed"
+                        Log.e(EL_TAG, lastFailureReason)
+                        return StreamOutcome.RETRY_MP3
+                    }
+
+                    track = audioTrack
+                    activeTrack = audioTrack
+
+                    val buffer = ByteArray(4096)
+                    var carryByte: Byte? = null
+                    conn.inputStream.use { input ->
+                        while (!stopRequested) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+
+                            // Ensure even 16-bit PCM byte alignment across HTTP chunk boundaries
+                            val chunk: ByteArray
+                            if (carryByte != null) {
+                                val combined = ByteArray(read + 1)
+                                combined[0] = carryByte!!
+                                System.arraycopy(buffer, 0, combined, 1, read)
+                                chunk = combined
+                                carryByte = null
+                            } else {
+                                chunk = buffer.copyOf(read)
+                            }
+
+                            val usableLen = if (chunk.size % 2 == 1) {
+                                carryByte = chunk.last()
+                                chunk.size - 1
+                            } else {
+                                chunk.size
+                            }
+                            if (usableLen <= 0) continue
+
+                            if (!startedNotified) {
+                                startedNotified = true
+                                audioTrack.play()
+                                withContext(Dispatchers.Main) { onStarted() }
+                            }
+                            playedAnyAudio = true
+                            updateLipSyncFromPcm(chunk, usableLen)
+                            audioTrack.write(chunk, 0, usableLen)
+                        }
+                    }
+
+                    if (playedAnyAudio) {
+                        Log.d(EL_TAG, "Streamed ElevenLabs PCM voice=$voiceId model=$modelId")
+                        return StreamOutcome.SUCCESS
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            }
+            return if (playedAnyAudio) StreamOutcome.SUCCESS else StreamOutcome.RETRY_MP3
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            lastFailureReason = "ElevenLabs PCM stream error: ${e.message}"
+            Log.e(EL_TAG, lastFailureReason, e)
+            return if (playedAnyAudio) StreamOutcome.SUCCESS else StreamOutcome.RETRY_MP3
+        } finally {
+            ZaraLiveVoiceSync.onAudioAmplitude(0f, 0.25f)
+            runCatching { track?.stop() }
+            runCatching { track?.release() }
+            if (activeTrack === track) {
+                activeTrack = null
+            }
+            if (startedNotified) {
+                withContext(Dispatchers.Main) { onFinished() }
+            }
+        }
+    }
+
+    private suspend fun streamMp3Audio(
+        apiKey: String,
+        voiceId: String,
+        text: String,
+        modelsToTry: List<String>,
+        onStarted: () -> Unit,
+        onFinished: () -> Unit
+    ): StreamOutcome {
+        val streamUrl = URL(
+            "https://api.elevenlabs.io/v1/text-to-speech/$voiceId/stream?output_format=mp3_44100_128"
+        )
+        for (modelId in modelsToTry) {
+            if (stopRequested) return StreamOutcome.RETRY_MP3
+            val tempFile = File(appContext.cacheDir, "el_tts_${System.nanoTime()}.mp3")
+            val conn = (streamUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 6_000
+                readTimeout = 18_000
+                doOutput = true
+                setRequestProperty("xi-api-key", apiKey)
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "audio/mpeg")
+            }
+            try {
+                conn.outputStream.use { it.write(buildTtsPayload(text, modelId).toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    val errBody = runCatching {
+                        conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    }.getOrNull().orEmpty().take(260)
+                    lastFailureReason = "ElevenLabs MP3 HTTP $code ($modelId): $errBody"
+                    Log.e(EL_TAG, lastFailureReason)
+                    val lowerErr = errBody.lowercase(Locale.ROOT)
+                    if (code == 404 || "voice_not_found" in lowerErr || "does not exist" in lowerErr) {
+                        return StreamOutcome.VOICE_NOT_FOUND
+                    }
+                    if (code == 401 || code == 402 || code == 403 || code == 429) {
+                        return StreamOutcome.AUTH_OR_QUOTA_ERROR
+                    }
+                    continue
+                }
+
+                conn.inputStream.use { input ->
+                    tempFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                if (tempFile.length() <= 256L || stopRequested) {
+                    runCatching { tempFile.delete() }
+                    continue
+                }
+
+                val ok = playMp3WithLipSync(tempFile, onStarted, onFinished)
+                runCatching { tempFile.delete() }
+                if (ok) {
+                    Log.d(EL_TAG, "Played ElevenLabs MP3 fallback voice=$voiceId model=$modelId")
+                    return StreamOutcome.SUCCESS
+                }
             } catch (e: CancellationException) {
+                runCatching { tempFile.delete() }
                 throw e
             } catch (e: Exception) {
-                lastFailureReason = "ElevenLabs stream error: ${e.message}"
+                runCatching { tempFile.delete() }
+                lastFailureReason = "ElevenLabs MP3 error ($modelId): ${e.message}"
                 Log.e(EL_TAG, lastFailureReason, e)
-                playedAnyAudio
             } finally {
+                conn.disconnect()
+            }
+        }
+        return StreamOutcome.RETRY_MP3
+    }
+
+    private fun buildTtsPayload(text: String, modelId: String): JSONObject {
+        return JSONObject().apply {
+            put("text", text)
+            put("model_id", modelId)
+            put(
+                "voice_settings",
+                JSONObject().apply {
+                    put("stability", 0.44)
+                    put("similarity_boost", 0.85)
+                    put("style", 0.38)
+                    put("speed", 0.96)
+                    put("use_speaker_boost", true)
+                }
+            )
+        }
+    }
+
+    private suspend fun playMp3WithLipSync(
+        file: File,
+        onStarted: () -> Unit,
+        onFinished: () -> Unit
+    ): Boolean = withContext(Dispatchers.Main) {
+        if (stopRequested) return@withContext false
+        suspendCancellableCoroutine { cont ->
+            val player = MediaPlayer()
+            activeMediaPlayer = player
+            var finished = false
+            var started = false
+
+            fun finish(success: Boolean) {
+                if (finished) return
+                finished = true
+                mp3LipSyncJob?.cancel()
+                mp3LipSyncJob = null
                 ZaraLiveVoiceSync.onAudioAmplitude(0f, 0.25f)
-                runCatching { track?.stop() }
-                runCatching { track?.release() }
-                if (activeTrack === track) {
-                    activeTrack = null
+                if (activeMediaPlayer === player) {
+                    activeMediaPlayer = null
                 }
-                if (startedNotified) {
-                    withContext(Dispatchers.Main) { onFinished() }
+                runCatching { player.release() }
+                if (started) onFinished()
+                if (cont.isActive) cont.resume(success)
+            }
+
+            cont.invokeOnCancellation {
+                mp3LipSyncJob?.cancel()
+                mp3LipSyncJob = null
+                ZaraLiveVoiceSync.onAudioAmplitude(0f, 0.25f)
+                runCatching {
+                    if (player.isPlaying) player.stop()
+                    player.release()
                 }
+                if (activeMediaPlayer === player) activeMediaPlayer = null
+                if (started) onFinished()
+            }
+
+            try {
+                player.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                player.setDataSource(file.absolutePath)
+                player.setOnPreparedListener { mp ->
+                    if (stopRequested) {
+                        finish(false)
+                        return@setOnPreparedListener
+                    }
+                    started = true
+                    onStarted()
+                    mp.start()
+                    mp3LipSyncJob?.cancel()
+                    mp3LipSyncJob = lipSyncScope.launch {
+                        var tick = 0
+                        while (isActive && !stopRequested) {
+                            val playing = runCatching { mp.isPlaying }.getOrDefault(false)
+                            if (!playing) break
+                            val amp = (0.34f + 0.48f * abs(sin(tick * 0.56))).toFloat().coerceIn(0.12f, 0.88f)
+                            val round = (0.28f + 0.22f * abs(sin(tick * 0.37))).toFloat().coerceIn(0.18f, 0.72f)
+                            ZaraLiveVoiceSync.onAudioAmplitude(amp, round)
+                            tick++
+                            delay(42L)
+                        }
+                    }
+                }
+                player.setOnCompletionListener { finish(true) }
+                player.setOnErrorListener { _, what, extra ->
+                    Log.e(EL_TAG, "ElevenLabs MP3 MediaPlayer error what=$what extra=$extra")
+                    finish(false)
+                    true
+                }
+                player.prepareAsync()
+            } catch (e: Exception) {
+                Log.e(EL_TAG, "ElevenLabs MP3 MediaPlayer start failed: ${e.message}")
+                finish(false)
             }
         }
     }
@@ -477,6 +728,8 @@ class ElevenLabsVoiceClient(context: Context) {
 
     fun stopPlayback() {
         stopRequested = true
+        mp3LipSyncJob?.cancel()
+        mp3LipSyncJob = null
         ZaraLiveVoiceSync.onAudioAmplitude(0f, 0.25f)
         val t = activeTrack
         activeTrack = null
@@ -486,9 +739,16 @@ class ElevenLabsVoiceClient(context: Context) {
             runCatching { t.stop() }
             runCatching { t.release() }
         }
+        val mp = activeMediaPlayer
+        activeMediaPlayer = null
+        if (mp != null) {
+            runCatching { if (mp.isPlaying) mp.stop() }
+            runCatching { mp.release() }
+        }
     }
 
     fun release() {
         stopPlayback()
+        lipSyncScope.coroutineContext[Job]?.cancel()
     }
 }
