@@ -204,6 +204,7 @@ private fun ZaraAppRoot(
     val currentUser by remember(authInstance) {
         authInstance?.authStateFlow() ?: flowOf(null)
     }.collectAsStateWithLifecycle(initialValue = authInstance?.currentUser)
+    var reopenAdminAfterAuth by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         preferences.ensurePerDeviceDefaultVoice(DeviceTelemetryHelper.getStableDeviceId(context))
@@ -293,6 +294,8 @@ private fun ZaraAppRoot(
                     elevenLabsApiKey = elevenLabsApiKey,
                     elevenLabsVoiceId = elevenLabsVoiceId,
                     preferences = preferences,
+                    reopenAdminAfterAuth = reopenAdminAfterAuth,
+                    onSetReopenAdminAfterAuth = { reopenAdminAfterAuth = it },
                     deepLinkUri = deepLinkUri,
                     onDeepLinkConsumed = onDeepLinkConsumed
                 )
@@ -313,6 +316,8 @@ private fun ZaraMainExperience(
     elevenLabsApiKey: String,
     elevenLabsVoiceId: String,
     preferences: ZaraPreferences,
+    reopenAdminAfterAuth: Boolean = false,
+    onSetReopenAdminAfterAuth: (Boolean) -> Unit = {},
     deepLinkUri: Uri? = null,
     onDeepLinkConsumed: () -> Unit = {}
 ) {
@@ -432,7 +437,21 @@ private fun ZaraMainExperience(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    var currentRoute by remember { mutableStateOf(ZaraRoute.HOME_SHELL) }
+    var currentRoute by remember {
+        mutableStateOf(
+            when {
+                reopenAdminAfterAuth && accessStatus.isAdmin -> ZaraRoute.ADMIN_PANEL
+                reopenAdminAfterAuth -> ZaraRoute.SECRET_ADMIN_GATE
+                else -> ZaraRoute.HOME_SHELL
+            }
+        )
+    }
+    LaunchedEffect(reopenAdminAfterAuth, accessStatus.isAdmin) {
+        if (reopenAdminAfterAuth && accessStatus.isAdmin) {
+            onSetReopenAdminAfterAuth(false)
+            currentRoute = ZaraRoute.ADMIN_PANEL
+        }
+    }
     var lockedFeatureTitle by remember { mutableStateOf("Brsti Pro Feature") }
     var voiceInputError by remember { mutableStateOf<String?>(null) }
     var showLimitPopup by remember { mutableStateOf(false) }
@@ -1898,17 +1917,26 @@ private fun ZaraMainExperience(
                                 isSignedIn = isSignedIn,
                                 isVerifiedAdmin = accessStatus.isAdmin,
                                 currentSignedInEmail = currentUserEmail,
+                                onBeginAdminGoogleSignIn = {
+                                    onSetReopenAdminAfterAuth(true)
+                                },
                                 onAdminUnlocked = {
+                                    onSetReopenAdminAfterAuth(false)
                                     currentRoute = ZaraRoute.ADMIN_PANEL
                                 },
                                 onLocalAdminUnlocked = {
+                                    onSetReopenAdminAfterAuth(false)
                                     mainViewModel.grantLocalAdminAccess()
                                     currentRoute = ZaraRoute.ADMIN_PANEL
                                 },
                                 onSignOutAndRetry = {
+                                    onSetReopenAdminAfterAuth(true)
                                     signOutUser(credentialManager, scope)
                                 },
-                                onBack = { currentRoute = ZaraRoute.HOME_SHELL }
+                                onBack = {
+                                    onSetReopenAdminAfterAuth(false)
+                                    currentRoute = ZaraRoute.HOME_SHELL
+                                }
                             )
                         }
 

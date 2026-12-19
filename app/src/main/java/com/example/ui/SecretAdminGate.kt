@@ -56,7 +56,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
+import com.example.data.BOOTSTRAPPED_ADMIN_EMAIL
 import com.example.firebase.onGoogleSignInClicked
+import com.example.firebase.signOutAndAwait
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldPulse
@@ -66,6 +68,7 @@ import com.example.ui.theme.ObsidianDeep
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 const val SECRET_ADMIN_PASSCODE = "ZARA#7860"
 
@@ -74,6 +77,7 @@ fun SecretAdminGateScreen(
     isSignedIn: Boolean,
     isVerifiedAdmin: Boolean,
     currentSignedInEmail: String,
+    onBeginAdminGoogleSignIn: () -> Unit = {},
     onAdminUnlocked: () -> Unit,
     onLocalAdminUnlocked: () -> Unit = onAdminUnlocked,
     onSignOutAndRetry: () -> Unit,
@@ -92,9 +96,9 @@ fun SecretAdminGateScreen(
     var isSigningIn by remember { mutableStateOf(false) }
     val firebaseAvailable = remember { com.example.firebase.safeFirebaseAuth() != null }
 
-    // Automatically enter Admin Panel as soon as both passcode AND verified Admin Google account pass
+    // Automatically enter Admin Panel as soon as verified Admin Google account is confirmed
     LaunchedEffect(passwordVerified, isVerifiedAdmin) {
-        if (passwordVerified && isVerifiedAdmin) {
+        if (isVerifiedAdmin) {
             onAdminUnlocked()
         }
     }
@@ -208,6 +212,16 @@ fun SecretAdminGateScreen(
                                 .testTag("secret_admin_password_input")
                         )
 
+                        if (isSignedIn && !isVerifiedAdmin) {
+                            Text(
+                                text = "$currentSignedInEmail দিয়ে সাইন ইন করা আছে, কিন্তু এটি অ্যাডমিন অ্যাকাউন্ট নয়। $BOOTSTRAPPED_ADMIN_EMAIL দিয়ে সাইন ইন করুন।",
+                                fontFamily = PlusJakartaSansFontFamily,
+                                fontSize = 12.5.sp,
+                                color = CrimsonAlert,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
                         if (!errorMessage.isNullOrBlank()) {
                             Text(
                                 text = errorMessage.orEmpty(),
@@ -224,7 +238,7 @@ fun SecretAdminGateScreen(
                                     errorMessage = null
                                     passwordVerified = true
                                 } else {
-                                    errorMessage = "ভুল পাসওয়ার্ড! সঠিক অ্যাডমিন পাসওয়ার্ড দিন।"
+                                    errorMessage = "ভুল পাসওয়ার্ড! সঠিক অ্যাডমিন পাসওয়ার্ড দিন অথবা নিচে Admin Google Sign-In ব্যবহার করুন।"
                                 }
                             },
                             modifier = Modifier
@@ -244,14 +258,93 @@ fun SecretAdminGateScreen(
                                 fontSize = 15.sp
                             )
                         }
+
+                        if (firebaseAvailable) {
+                            Text(
+                                text = "অথবা সরাসরি অ্যাডমিন Gmail ($BOOTSTRAPPED_ADMIN_EMAIL) দিয়ে ঢুকুন:",
+                                fontFamily = PlusJakartaSansFontFamily,
+                                fontSize = 12.sp,
+                                color = TextSecondary,
+                                textAlign = TextAlign.Center
+                            )
+
+                            Button(
+                                onClick = {
+                                    isSigningIn = true
+                                    errorMessage = null
+                                    onBeginAdminGoogleSignIn()
+                                    scope.launch {
+                                        if (isSignedIn && !isVerifiedAdmin) {
+                                            signOutAndAwait(credentialManager)
+                                        }
+                                        onGoogleSignInClicked(
+                                            context = context,
+                                            credentialManager = credentialManager,
+                                            onAuthSuccess = {
+                                                isSigningIn = false
+                                            },
+                                            onAuthError = { msg ->
+                                                isSigningIn = false
+                                                errorMessage = msg
+                                            },
+                                            scope = scope,
+                                            onAuthCancelled = {
+                                                isSigningIn = false
+                                            }
+                                        )
+                                    }
+                                },
+                                enabled = !isSigningIn,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("secret_admin_direct_google_signin_button"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.Transparent,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.horizontalGradient(listOf(NeonCyan, ElectricViolet)),
+                                            shape = RoundedCornerShape(16.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isSigningIn) {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    } else {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, tint = Color.White)
+                                            Text(
+                                                text = "Admin Google Sign-In",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         Text(
                             text = if (isSignedIn && !isVerifiedAdmin) {
-                                "$currentSignedInEmail দিয়ে সাইন ইন করা আছে, কিন্তু এটি অ্যাডমিন অ্যাকাউন্ট নয়। অ্যাডমিন Google অ্যাকাউন্ট দিয়ে সাইন ইন করুন।"
+                                "$currentSignedInEmail দিয়ে সাইন ইন করা আছে, কিন্তু এটি অ্যাডমিন অ্যাকাউন্ট নয়। $BOOTSTRAPPED_ADMIN_EMAIL দিয়ে সাইন ইন করুন।"
                             } else if (!firebaseAvailable) {
                                 "পাসওয়ার্ড ভেরিফাই হয়েছে! এই APK-তে Firebase কনফিগার না থাকায় সরাসরি লোকাল অ্যাডমিন প্যানেল খুলতে পারেন।"
                             } else {
-                                "পাসওয়ার্ড ভেরিফাই হয়েছে! লাইভ অ্যাডমিন প্যানেল খুলতে আপনার অ্যাডমিন Google অ্যাকাউন্ট দিয়ে সাইন ইন করুন।"
+                                "পাসওয়ার্ড ভেরিফাই হয়েছে! লাইভ অ্যাডমিন প্যানেল খুলতে আপনার অ্যাডমিন Google অ্যাকাউন্ট ($BOOTSTRAPPED_ADMIN_EMAIL) দিয়ে সাইন ইন করুন।"
                             },
                             fontFamily = PlusJakartaSansFontFamily,
                             fontSize = 13.sp,
@@ -272,26 +365,29 @@ fun SecretAdminGateScreen(
                         if (firebaseAvailable) {
                             Button(
                                 onClick = {
-                                    if (isSignedIn && !isVerifiedAdmin) {
-                                        onSignOutAndRetry()
-                                    }
                                     isSigningIn = true
                                     errorMessage = null
-                                    onGoogleSignInClicked(
-                                        context = context,
-                                        credentialManager = credentialManager,
-                                        onAuthSuccess = {
-                                            isSigningIn = false
-                                        },
-                                        onAuthError = { msg ->
-                                            isSigningIn = false
-                                            errorMessage = msg
-                                        },
-                                        scope = scope,
-                                        onAuthCancelled = {
-                                            isSigningIn = false
+                                    onBeginAdminGoogleSignIn()
+                                    scope.launch {
+                                        if (isSignedIn && !isVerifiedAdmin) {
+                                            signOutAndAwait(credentialManager)
                                         }
-                                    )
+                                        onGoogleSignInClicked(
+                                            context = context,
+                                            credentialManager = credentialManager,
+                                            onAuthSuccess = {
+                                                isSigningIn = false
+                                            },
+                                            onAuthError = { msg ->
+                                                isSigningIn = false
+                                                errorMessage = msg
+                                            },
+                                            scope = scope,
+                                            onAuthCancelled = {
+                                                isSigningIn = false
+                                            }
+                                        )
+                                    }
                                 },
                                 enabled = !isSigningIn,
                                 modifier = Modifier

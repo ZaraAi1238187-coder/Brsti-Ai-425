@@ -71,14 +71,20 @@ class ZaraMainViewModel(
     private val todayKey: String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     private val stableDeviceId: String = DeviceTelemetryHelper.getStableDeviceId(appContext)
 
-    private val _firebaseAdmin = MutableStateFlow(false)
+    private val _firebaseAdmin = MutableStateFlow(
+        safeFirebaseAuth()?.currentUser?.let { u ->
+            u.uid == currentUserId &&
+                u.email?.equals(com.example.data.BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) == true &&
+                u.isEmailVerified
+        } == true
+    )
     private val _localAdminUnlocked = MutableStateFlow(false)
     val isAdmin: StateFlow<Boolean> = combine(_firebaseAdmin, _localAdminUnlocked) { fb, local ->
         fb || local
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
-        initialValue = false
+        initialValue = _firebaseAdmin.value
     )
 
     fun grantLocalAdminAccess() {

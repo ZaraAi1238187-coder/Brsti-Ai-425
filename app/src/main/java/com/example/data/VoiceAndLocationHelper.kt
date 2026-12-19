@@ -671,6 +671,9 @@ class HindiVoiceController(context: Context) {
                         ZaraLiveVoiceSync.setSpeaking(false)
                     }
                 )
+                if (played) {
+                    Log.d(VOICE_TAG, "Voice engine played: ElevenLabs")
+                }
             }
             // Priority 2: Built-in Studio Neural Female Voice (uses personal user Gemini Key first when present, else Firebase AI Logic; plays cached clips OFFLINE!)
             if (!played) {
@@ -689,9 +692,13 @@ class HindiVoiceController(context: Context) {
                         ZaraLiveVoiceSync.setSpeaking(false)
                     }
                 )
+                if (played) {
+                    Log.d(VOICE_TAG, "Voice engine played: Gemini Neural Live (${activePreset.key})")
+                }
             }
             // Priority 3: Strictly Female On-Device Android TTS (100% OFFLINE & KEYLESS safe, ZERO male voices!)
             if (!played) {
+                Log.w(VOICE_TAG, "Falling back to offline Android TTS (online=$onlineNow, hasKey=${effectiveGeminiKey.isNotBlank()}, reason=${geminiVoiceClient.lastFailureReason})")
                 speakViaAndroidTts(sanitized)
             }
         }

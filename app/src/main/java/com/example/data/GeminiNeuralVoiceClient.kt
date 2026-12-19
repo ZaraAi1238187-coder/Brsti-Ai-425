@@ -43,14 +43,17 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 private const val GEMINI_TTS_TAG = "ZaraGeminiTTS"
-private const val GEMINI_TTS_MODEL = "gemini-3.1-flash-tts-preview"
-private const val GEMINI_REST_TTS_MODEL = "gemini-2.5-flash-preview-tts"
-private const val GEMINI_TTS_TIMEOUT_MS = 20_000L
+private const val GEMINI_AI_LOGIC_TTS_MODEL = "gemini-3.1-flash-tts-preview"
+private const val GEMINI_TTS_MODEL_38_LITE = "gemini-3.8-flash-lite-tts"
+private const val GEMINI_TTS_MODEL_38 = "gemini-3.8-flash-tts"
+private const val GEMINI_REST_TTS_MODEL_25 = "gemini-2.5-flash-preview-tts"
+private const val GEMINI_REST_TTS_MODEL_25_PRO = "gemini-2.5-pro-preview-tts"
+private const val GEMINI_TTS_TIMEOUT_MS = 12_000L
 private const val MAX_TTS_CACHE_FILES = 48
 
 /**
  * Studio-grade Expressive Neural Voice Engine powered by User's Personal Gemini API Key
- * (when configured) OR Firebase AI Logic (`gemini-3.1-flash-tts-preview`).
+ * (when configured) OR Firebase AI Logic (`gemini-3.1-flash-tts-preview` / `gemini-3.8-flash-lite-tts`).
  *
  * Strictly uses verified FEMALE prebuilt voices ONLY — zero male voices anywhere.
  * Disk-cached per voice & language for instant offline replay, and synced frame-by-frame to lip-sync.
@@ -65,6 +68,15 @@ class GeminiNeuralVoiceClient(context: Context) {
     private var mediaPlayer: MediaPlayer? = null
     @Volatile
     private var lipSyncJob: Job? = null
+    @Volatile
+    private var cachedWorkingRestTtsModel: String? = null
+    @Volatile
+    private var cachedWorkingAiLogicTtsModel: String? = null
+    @Volatile
+    private var discoveredRestTtsModels: List<String>? = null
+    @Volatile
+    var lastFailureReason: String = ""
+        private set
 
     private val verifiedFemaleVoices = listOf(
         "Aoede", "Leda", "Kore", "Despina", "Autonoe", "Erinome",
@@ -207,9 +219,9 @@ class GeminiNeuralVoiceClient(context: Context) {
             var mime = "audio/pcm;rate=24000"
 
             // Priority A: User's personal Gemini API Key via direct REST TTS endpoint
+            lastFailureReason = ""
             if (cleanedKey.length >= 16) {
-                val restAudio = requestAudioViaPersonalRestKey(cleanedKey, voiceName, prompt)
-                    ?: requestAudioViaPersonalRestKey(cleanedKey, voiceName, text)
+                val restAudio = requestAudioViaPersonalRestKey(cleanedKey, voiceName, prompt, text)
                 if (restAudio != null) {
                     rawBytes = restAudio.first
                     mime = restAudio.second
@@ -219,7 +231,18 @@ class GeminiNeuralVoiceClient(context: Context) {
             // Priority B: Built-in Firebase AI Logic TTS fallback (when FirebaseApp is initialized)
             val firebaseReady = runCatching { com.google.firebase.FirebaseApp.getInstance() }.isSuccess
             if (rawBytes == null && firebaseReady) {
-                val aiLogicModels = listOf(GEMINI_TTS_MODEL, GEMINI_REST_TTS_MODEL)
+                val baseAiLogicModels = listOf(
+                    GEMINI_AI_LOGIC_TTS_MODEL,
+                    GEMINI_TTS_MODEL_38_LITE,
+                    GEMINI_TTS_MODEL_38
+                )
+                val cachedAi = cachedWorkingAiLogicTtsModel
+                val aiLogicModels = if (cachedAi != null) {
+                    (listOf(cachedAi) + baseAiLogicModels).distinct()
+                } else {
+                    baseAiLogicModels
+                }
+
                 for (modelId in aiLogicModels) {
                     if (rawBytes != null) break
                     try {
@@ -233,29 +256,43 @@ class GeminiNeuralVoiceClient(context: Context) {
                                 .flatMap { it.content.parts.asSequence() }
                                 .filterIsInstance<InlineDataPart>()
                                 .firstOrNull { part ->
-                                    part.inlineData.isNotEmpty() &&
-                                        (part.mimeType.startsWith("audio/", ignoreCase = true) || part.inlineData.size > 256)
+                                    part.inlineData.size > 256 &&
+                                        (part.mimeType.startsWith("audio/", ignoreCase = true) || part.inlineData.size > 1024)
                                 }
                         }
 
                         val audioPart = requestAudioPart(prompt) ?: run {
-                            Log.w(GEMINI_TTS_TAG, "Prompted TTS ($modelId) returned no audio; retrying direct text with $voiceName")
+                            Log.w(GEMINI_TTS_TAG, "Prompted AI Logic TTS ($modelId) returned no audio; retrying direct text with $voiceName")
                             requestAudioPart(text)
                         }
                         if (audioPart != null) {
                             rawBytes = audioPart.inlineData
                             mime = audioPart.mimeType.lowercase(Locale.ROOT)
+                            cachedWorkingAiLogicTtsModel = modelId
+                            lastFailureReason = ""
                         }
+                    } catch (e: TimeoutCancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        lastFailureReason = "timeout:$modelId"
+                        Log.w(GEMINI_TTS_TAG, "Firebase AI Logic TTS ($modelId) timed out after ${GEMINI_TTS_TIMEOUT_MS}ms")
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        Log.w(GEMINI_TTS_TAG, "Firebase AI Logic TTS ($modelId) failed: ${e.message}")
+                        val msg = e.message.orEmpty()
+                        lastFailureReason = "$modelId:${msg.take(90)}"
+                        Log.w(GEMINI_TTS_TAG, "Firebase AI Logic TTS ($modelId) failed: $msg")
+                        if ("403" in msg || "401" in msg || "app check" in msg.lowercase(Locale.ROOT)) {
+                            break
+                        }
                     }
                 }
             }
 
             if (rawBytes == null || rawBytes.isEmpty()) {
-                Log.w(GEMINI_TTS_TAG, "No audio part returned for voice=$voiceName")
+                if (lastFailureReason.isBlank()) {
+                    lastFailureReason = "no_audio_part"
+                }
+                Log.w(GEMINI_TTS_TAG, "No audio part returned for voice=$voiceName (reason=$lastFailureReason)")
                 return@withContext null
             }
 
@@ -292,88 +329,193 @@ class GeminiNeuralVoiceClient(context: Context) {
         }
     }
 
-    private fun requestAudioViaPersonalRestKey(
-        apiKey: String,
-        voiceName: String,
-        inputText: String
-    ): Pair<ByteArray, String>? {
-        val models = listOf(GEMINI_REST_TTS_MODEL, "gemini-2.5-pro-preview-tts", GEMINI_TTS_MODEL)
-        for (modelId in models) {
+    private fun discoverPersonalRestTtsModels(apiKey: String): List<String> {
+        discoveredRestTtsModels?.let { return it }
+        return try {
+            val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$encodedKey")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5_000
+                readTimeout = 6_000
+            }
+            val found = mutableListOf<String>()
             try {
-                val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
-                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$encodedKey")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 9_000
-                    readTimeout = 16_000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
-                }
-                val bodyJson = JSONObject().apply {
-                    put(
-                        "contents",
-                        JSONArray().put(
-                            JSONObject().put(
-                                "parts",
-                                JSONArray().put(JSONObject().put("text", inputText))
-                            )
-                        )
-                    )
-                    put(
-                        "generationConfig",
-                        JSONObject().apply {
-                            put("responseModalities", JSONArray().put("AUDIO"))
-                            put(
-                                "speechConfig",
-                                JSONObject().put(
-                                    "voiceConfig",
-                                    JSONObject().put(
-                                        "prebuiltVoiceConfig",
-                                        JSONObject().put("voiceName", voiceName)
-                                    )
-                                )
-                            )
-                        }
-                    )
-                }
-                try {
-                    conn.outputStream.use { it.write(bodyJson.toString().toByteArray(Charsets.UTF_8)) }
-                    val status = conn.responseCode
-                    if (status !in 200..299) {
-                        val errSnippet = runCatching {
-                            conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                        }.getOrNull().orEmpty().take(180)
-                        Log.w(GEMINI_TTS_TAG, "Personal REST TTS ($modelId) HTTP $status: $errSnippet")
-                        if (status == 401 || status == 403) {
-                            return null
-                        }
-                        continue
-                    }
-                    val respText = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    val respJson = JSONObject(respText)
-                    val candidates = respJson.optJSONArray("candidates") ?: continue
-                    for (cIdx in 0 until candidates.length()) {
-                        val parts = candidates.optJSONObject(cIdx)
-                            ?.optJSONObject("content")
-                            ?.optJSONArray("parts") ?: continue
-                        for (pIdx in 0 until parts.length()) {
-                            val inline = parts.optJSONObject(pIdx)?.optJSONObject("inlineData") ?: continue
-                            val b64 = inline.optString("data", "")
-                            if (b64.isNotBlank()) {
-                                val decoded = Base64.decode(b64, Base64.DEFAULT)
-                                if (decoded.size > 64) {
-                                    val mime = inline.optString("mimeType", "audio/pcm;rate=24000")
-                                    return decoded to mime.lowercase(Locale.ROOT)
+                if (conn.responseCode in 200..299) {
+                    val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val models = JSONObject(body).optJSONArray("models")
+                    if (models != null) {
+                        for (i in 0 until models.length()) {
+                            val obj = models.optJSONObject(i) ?: continue
+                            val name = obj.optString("name", "").removePrefix("models/")
+                            val methods = obj.optJSONArray("supportedGenerationMethods")
+                            val supportsGen = buildString {
+                                if (methods != null) {
+                                    for (j in 0 until methods.length()) append(methods.optString(j)).append(",")
                                 }
+                            }.contains("generateContent", ignoreCase = true)
+                            if (supportsGen && name.contains("tts", ignoreCase = true)) {
+                                found.add(name)
                             }
                         }
                     }
-                } finally {
-                    conn.disconnect()
                 }
-            } catch (e: Exception) {
-                Log.w(GEMINI_TTS_TAG, "Personal REST TTS ($modelId) error: ${e.message}")
+            } finally {
+                conn.disconnect()
             }
+            val prioritized = found.sortedByDescending { id ->
+                when {
+                    id.contains("3.8-flash-lite") -> 500
+                    id.contains("3.8-flash") -> 450
+                    id.contains("3.1-flash") -> 400
+                    id.contains("2.5-flash") -> 300
+                    id.contains("flash") -> 200
+                    else -> 100
+                }
+            }
+            if (prioritized.isNotEmpty()) {
+                discoveredRestTtsModels = prioritized
+            }
+            prioritized
+        } catch (e: Exception) {
+            Log.w(GEMINI_TTS_TAG, "TTS model discovery failed: ${e.message}")
+            emptyList()
+        }
+    }
+
+    private fun requestRestTtsOnce(
+        apiKey: String,
+        modelId: String,
+        voiceName: String,
+        inputText: String
+    ): Pair<Int, Pair<ByteArray, String>?> {
+        val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$encodedKey")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 5_500
+            readTimeout = 13_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+        }
+        val bodyJson = JSONObject().apply {
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", inputText))
+                    )
+                )
+            )
+            put(
+                "generationConfig",
+                JSONObject().apply {
+                    put("responseModalities", JSONArray().put("AUDIO"))
+                    put(
+                        "speechConfig",
+                        JSONObject().put(
+                            "voiceConfig",
+                            JSONObject().put(
+                                "prebuiltVoiceConfig",
+                                JSONObject().put("voiceName", voiceName)
+                            )
+                        )
+                    )
+                }
+            )
+        }
+        try {
+            conn.outputStream.use { it.write(bodyJson.toString().toByteArray(Charsets.UTF_8)) }
+            val status = conn.responseCode
+            if (status !in 200..299) {
+                val errSnippet = runCatching {
+                    conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                }.getOrNull().orEmpty().take(180)
+                lastFailureReason = "rest_$modelId:http_$status"
+                Log.w(GEMINI_TTS_TAG, "Personal REST TTS ($modelId) HTTP $status: $errSnippet")
+                return status to null
+            }
+            val respText = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val respJson = JSONObject(respText)
+            val candidates = respJson.optJSONArray("candidates") ?: return status to null
+            for (cIdx in 0 until candidates.length()) {
+                val parts = candidates.optJSONObject(cIdx)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts") ?: continue
+                for (pIdx in 0 until parts.length()) {
+                    val inline = parts.optJSONObject(pIdx)?.optJSONObject("inlineData") ?: continue
+                    val b64 = inline.optString("data", "")
+                    if (b64.isNotBlank()) {
+                        val decoded = Base64.decode(b64, Base64.DEFAULT)
+                        if (decoded.size > 256) {
+                            val mime = inline.optString("mimeType", "audio/pcm;rate=24000")
+                            return status to (decoded to mime.lowercase(Locale.ROOT))
+                        }
+                    }
+                }
+            }
+            return status to null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun requestAudioViaPersonalRestKey(
+        apiKey: String,
+        voiceName: String,
+        promptText: String,
+        plainText: String
+    ): Pair<ByteArray, String>? {
+        val defaults = listOf(
+            GEMINI_TTS_MODEL_38_LITE,
+            GEMINI_TTS_MODEL_38,
+            GEMINI_AI_LOGIC_TTS_MODEL,
+            GEMINI_REST_TTS_MODEL_25,
+            GEMINI_REST_TTS_MODEL_25_PRO
+        )
+        val cached = cachedWorkingRestTtsModel
+        val primaryQueue = if (cached != null) (listOf(cached) + defaults).distinct() else defaults
+
+        fun tryModelList(models: List<String>): Pair<ByteArray, String>? {
+            for (modelId in models) {
+                try {
+                    val (statusPrompt, audioPrompt) = requestRestTtsOnce(apiKey, modelId, voiceName, promptText)
+                    if (audioPrompt != null) {
+                        cachedWorkingRestTtsModel = modelId
+                        lastFailureReason = ""
+                        return audioPrompt
+                    }
+                    if (statusPrompt == 401 || statusPrompt == 403) {
+                        lastFailureReason = "invalid_key_http_$statusPrompt"
+                        return null
+                    }
+                    // If model exists (not 404), retry plain text on THIS same model right away
+                    if (statusPrompt != 404 && plainText != promptText) {
+                        val (statusPlain, audioPlain) = requestRestTtsOnce(apiKey, modelId, voiceName, plainText)
+                        if (audioPlain != null) {
+                            cachedWorkingRestTtsModel = modelId
+                            lastFailureReason = ""
+                            return audioPlain
+                        }
+                        if (statusPlain == 401 || statusPlain == 403) {
+                            lastFailureReason = "invalid_key_http_$statusPlain"
+                            return null
+                        }
+                    }
+                } catch (e: Exception) {
+                    lastFailureReason = "rest_$modelId:${e.javaClass.simpleName}"
+                    Log.w(GEMINI_TTS_TAG, "Personal REST TTS ($modelId) error: ${e.message}")
+                }
+            }
+            return null
+        }
+
+        tryModelList(primaryQueue)?.let { return it }
+        if (lastFailureReason.startsWith("invalid_key_")) return null
+        val discovered = discoverPersonalRestTtsModels(apiKey).filter { it !in primaryQueue }
+        if (discovered.isNotEmpty()) {
+            return tryModelList(discovered)
         }
         return null
     }

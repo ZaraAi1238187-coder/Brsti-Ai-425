@@ -149,11 +149,26 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w(AUTH_TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
+        } catch (e: androidx.credentials.exceptions.NoCredentialException) {
+            Log.w(AUTH_TAG, "No Google credential available on device: ${e.message}", e)
+            onAuthError("এই ফোনে কোনো Google অ্যাকাউন্ট পাওয়া যায়নি। সেটিংস থেকে আপনার অ্যাডমিন Gmail (swapnil.123.8187@gmail.com) যোগ করে আবার চেষ্টা করুন।")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "साइन इन विफल रहा।")
+            onAuthError(e.localizedMessage ?: "Google সাইন-ইন ব্যর্থ হয়েছে। ইন্টারনেট ও Google Play Services চেক করুন।")
+        }
+    }
+}
+
+suspend fun signOutAndAwait(credentialManager: CredentialManager) {
+    withContext(NonCancellable) {
+        try {
+            credentialManager.clearCredentialState(ClearCredentialStateRequest())
+        } catch (e: Exception) {
+            Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
+        } finally {
+            safeFirebaseAuth()?.signOut()
         }
     }
 }
@@ -164,15 +179,7 @@ fun signOutUser(
     onSignOutComplete: () -> Unit = {}
 ) {
     scope.launch {
-        withContext(NonCancellable) {
-            try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
-            } catch (e: Exception) {
-                Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
-            } finally {
-                safeFirebaseAuth()?.signOut()
-                onSignOutComplete()
-            }
-        }
+        signOutAndAwait(credentialManager)
+        onSignOutComplete()
     }
 }
